@@ -6,7 +6,7 @@ NAS 书库是一款自托管的私人电子书管理与阅读工具。把 NAS �
 
 [下载 Android APK](../../releases/latest/download/nas-reader-android-1.2.14.apk) · [查看发行说明与 SHA-256](../../releases/latest) · [部署和构建](docs/install-and-build.md)
 
-![NAS 书库网页端，展示最近阅读、封面网格和左侧分类导航](docs/screenshots/library.png)
+![NAS 书库网页版「在读」页面，展示真实图书封面缩略图、书名和阅读状态](docs/screenshots/library.png)
 
 ## 主要功能
 
@@ -21,7 +21,11 @@ NAS 书库是一款自托管的私人电子书管理与阅读工具。把 NAS �
 
 ## 界面预览
 
-以下截图来自 1.2.14，使用专门制作的演示书籍和阅读记录。
+主图和下方的封面网格截自实际运行的书库，展示真实图书缩略图。
+
+![全部图书的封面网格，展示真实图书缩略图以及搜索和分类入口](docs/screenshots/library-grid.png)
+
+下方的阅读器和手机端截图使用演示数据。
 
 ![网页版阅读器，展示分页正文、暖纸背景和排版设置](docs/screenshots/reading.png)
 
