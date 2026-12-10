@@ -29,7 +29,7 @@ NAS 书库是一款自托管的私人电子书管理与阅读工具。把 NAS �
 
 ![网页版阅读器，展示分页正文、暖纸背景和排版设置](docs/screenshots/reading.png)
 
-<img src="docs/screenshots/android-library.png" alt="手机客户端界面预览，展示本机导入的图书列表和底部导航" width="330">
+<img src="docs/screenshots/android-library.png" alt="Android 客户端书库首页，展示最近阅读、NAS 图书封面和底部导航" width="330">
 
 ## 开始使用
 
