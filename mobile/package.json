@@ -1,0 +1,38 @@
+{
+  "name": "nas-reader-mobile",
+  "version": "1.2.14",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build && node scripts/build-web-compat.mjs && node scripts/copy-offline-assets.mjs",
+    "dev": "vite --host 127.0.0.1",
+    "sync": "npm run build && cap sync",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "dependencies": {
+    "@capacitor/android": "7.6.11",
+    "@capacitor/core": "7.6.11",
+    "@capacitor/ios": "7.6.11",
+    "@noble/hashes": "1.8.0",
+    "@tesseract.js-data/chi_sim": "1.0.0",
+    "@tesseract.js-data/eng": "1.0.0",
+    "lucide-react": "0.468.0",
+    "pdfjs-dist": "6.2.108",
+    "react": "19.2.0",
+    "react-dom": "19.2.0",
+    "tesseract.js": "6.0.1",
+    "tesseract.js-core": "6.0.0"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "7.6.11",
+    "@vitejs/plugin-react": "5.1.0",
+    "core-js": "3.51.0",
+    "esbuild": "0.28.2",
+    "vite": "7.3.8"
+  },
+  "overrides": {
+    "@capacitor/cli": {
+      "tar": "8.1.5"
+    }
+  }
+}

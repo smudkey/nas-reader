@@ -1,0 +1,3 @@
+#!/bin/bash
+# Containers are stopped by uninstall_init. Retain all application data.
+exit 0

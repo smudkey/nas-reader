@@ -1,0 +1,9 @@
+#!/bin/bash
+set -eu
+source "$TRIM_APPDEST/docker/lifecycle.sh"
+case "${1:-}" in
+start) reader_start ;;
+stop) reader_stop ;;
+status) reader_status ;;
+*) exit 1 ;;
+esac

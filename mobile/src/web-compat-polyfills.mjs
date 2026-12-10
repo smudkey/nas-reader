@@ -1,0 +1,24 @@
+// APIs used by the NAS PDF.js viewer, in both the page and its PDF worker.
+import 'core-js/actual/url/parse.js';
+import 'core-js/actual/map/get-or-insert.js';
+import 'core-js/actual/map/get-or-insert-computed.js';
+import 'core-js/actual/weak-map/get-or-insert.js';
+import 'core-js/actual/weak-map/get-or-insert-computed.js';
+import 'core-js/actual/promise/try.js';
+import 'core-js/actual/promise/with-resolvers.js';
+import 'core-js/actual/iterator/index.js';
+import 'core-js/actual/math/sum-precise.js';
+import 'core-js/actual/array-buffer/transfer-to-fixed-length.js';
+import 'core-js/actual/typed-array/from-base64.js';
+import 'core-js/actual/typed-array/set-from-base64.js';
+import 'core-js/actual/typed-array/set-from-hex.js';
+import 'core-js/actual/typed-array/to-base64.js';
+import 'core-js/actual/typed-array/to-hex.js';
+import 'core-js/actual/typed-array/with.js';
+import 'core-js/actual/set/difference.js';
+import 'core-js/actual/set/intersection.js';
+import 'core-js/actual/set/is-disjoint-from.js';
+import 'core-js/actual/set/is-subset-of.js';
+import 'core-js/actual/set/is-superset-of.js';
+import 'core-js/actual/set/symmetric-difference.js';
+import 'core-js/actual/set/union.js';

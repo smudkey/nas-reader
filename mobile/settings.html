@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+ <meta charset="utf-8"/>
+ <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
+ <meta name="theme-color" content="#f6f7fa"/>
+ <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'"/>
+ <title>阅读器设置 · NAS 书库</title>
+ <link rel="stylesheet" href="./src/style.css"/>
+</head>
+<body>
+ <main class="settings-shell">
+  <header class="settings-heading"><h1>阅读器设置</h1><p>管理这台设备的书库和 NAS 连接。</p></header>
+
+  <section class="settings-group" aria-labelledby="preferences-title">
+   <h2 id="preferences-title">书库偏好</h2>
+   <div class="settings-sheet">
+    <fieldset id="library-view" aria-describedby="view-hint">
+     <legend>书库显示</legend>
+     <div class="settings-view-choices">
+      <label class="settings-choice"><input name="library-view" type="radio" value="list" checked/><span>图书列表</span></label>
+      <label class="settings-choice"><input name="library-view" type="radio" value="grid"/><span>封面缩略图</span></label>
+     </div>
+     <p class="settings-help" id="view-hint">应用到书库中的「全部图书」。</p>
+    </fieldset>
+    <fieldset id="reader-mode">
+     <legend>书库模式</legend>
+     <label class="settings-mode-row"><input name="mode" type="radio" value="local" checked aria-labelledby="local-mode-name" aria-describedby="local-mode-hint"/><span><strong id="local-mode-name">本地模式</strong><small id="local-mode-hint">只显示已导入和已下载的图书。</small></span></label>
+     <label class="settings-mode-row"><input name="mode" type="radio" value="nas" aria-labelledby="nas-mode-name" aria-describedby="nas-mode-hint"/><span><strong id="nas-mode-name">NAS 模式</strong><small id="nas-mode-hint">同时浏览 NAS 书目，连不上时回到本地书库。</small></span></label>
+    </fieldset>
+   </div>
+  </section>
+
+  <section class="settings-group" aria-labelledby="server-title">
+   <div class="settings-group-heading"><h2 id="server-title">NAS 连接</h2><span id="nas-status" data-state="local" role="status">未连接</span></div>
+   <div class="settings-sheet">
+    <form id="connect-form">
+     <label for="address" class="settings-label">NAS 书库地址</label>
+     <input id="address" type="text" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="255" placeholder="https://nas.example.com:8765" aria-describedby="address-hint" required/>
+     <p class="settings-help" id="address-hint">填写书库的网页地址，包含端口（如有）。</p>
+     <details id="connection-options" class="settings-disclosure"><summary>局域网 HTTP</summary>
+      <label class="settings-check"><input type="checkbox" id="allow-http" aria-describedby="http-hint"/>允许通过 HTTP 连接可信局域网</label>
+      <p class="settings-help" id="http-hint">仅限私有 IPv4 地址。HTTP 不加密，有 HTTPS 时优先使用 HTTPS。</p>
+     </details>
+     <div class="settings-actions">
+      <button class="primary" type="submit" value="login">保存并登录 NAS</button>
+      <button class="secondary" type="submit" value="save">仅保存地址</button>
+     </div>
+     <p id="status" class="settings-feedback" role="status" hidden></p>
+    </form>
+    <details class="settings-disclosure settings-sync"><summary>查看同步规则</summary>
+     <ul><li>登录后，两种模式都会在 App 开启且 NAS 可连接时同步阅读进度、笔记和手机导入的书。</li><li>NAS 已有相同原件就跳过。NAS 上的书只有手动下载才会保存到手机。</li></ul>
+    </details>
+   </div>
+  </section>
+
+  <section class="settings-group" aria-labelledby="tasks-title">
+   <h2 id="tasks-title">书籍导入</h2>
+   <div class="settings-sheet settings-task">
+    <div><h3>导入到本机</h3><p class="settings-help">添加手机上的 PDF、EPUB 或文本文件，无需连接 NAS。</p></div>
+    <a class="secondary settings-import-link" href="/index.html#import">导入文件</a>
+   </div>
+   <div class="settings-sheet settings-task">
+    <div><h3>导入到 NAS</h3><p class="settings-help">上传书籍、扫描 NAS 目录，并查看结构整理与识别进度。</p><p id="nas-tasks-status" class="settings-help" role="status"></p></div>
+    <button id="nas-tasks" class="secondary" type="button" disabled>打开 NAS 导入</button>
+   </div>
+  </section>
+
+  <section class="settings-group" aria-labelledby="about-title">
+   <h2 id="about-title">关于</h2>
+   <dl class="settings-sheet settings-about"><div><dt>应用</dt><dd>NAS 书库</dd></div><div><dt>手机版本</dt><dd id="app-version">—</dd></div><div><dt>作者</dt><dd>Dong Kuifeng</dd></div></dl>
+  </section>
+ </main>
+ <div id="settings-navigation"></div>
+ <script type="module" src="/src/main.mjs"></script>
+ <script type="module" src="/src/settings-navigation.jsx"></script>
+</body>
+</html>

@@ -1,0 +1,14 @@
+#!/bin/bash
+set -eu
+fail() { printf '%s\n' "$1" > "$TRIM_TEMP_LOGFILE"; exit 1; }
+command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1 || fail '请先在飞牛应用中心安装并启动 Docker，再重试 NAS 书库。'
+port="${wizard_port:-8765}"
+[[ "$port" =~ ^[0-9]+$ ]] && [ "$port" -ge 1024 ] && [ "$port" -le 65535 ] || fail "访问端口必须在1024至65535之间。"
+[ "${#wizard_admin_password}" -ge 12 ] || fail "管理员密码至少12个字符。"
+for path in "${wizard_library_root:-}" "${wizard_library_root2:-}"; do
+  [ -z "$path" ] && continue
+  [[ "$path" = /vol*/* ]] || fail "文档根目录应为飞牛存储空间内的绝对路径。"
+  [ -d "$path" ] || fail "文档目录不存在或不可访问，请检查路径与授权。"
+  [[ "$path" != *$'\n'* && "$path" != *':'* ]] || fail "目录路径不能包含换行或冒号。"
+done
+exit 0

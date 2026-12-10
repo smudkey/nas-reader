@@ -1,0 +1,156 @@
+import {useEffect,useRef,useState} from 'react';
+import {BookOpen,Image as ImageIcon,Pencil,Trash2} from 'lucide-react';
+import {Dialog} from '@reader/components.tsx';
+import {FacetLinks} from '@reader/CatalogFacetControl.tsx';
+import {normalizeIsbn} from '@reader/catalogFacets.ts';
+import {MobileCover,MobileCoverEditor} from './MobileCover.jsx';
+import {bookInfoChanges,readingSummary} from './book-info.mjs';
+import {getOcrState} from './offline-db.mjs';
+import {summarizeOcr} from './ocr-pages.mjs';
+import {reflowProgress} from './background-reflow.mjs';
+
+export function readingLabel(book,state){
+ const status=state?.status??book.status;
+ if(status==='finished')return '重新阅读';
+ return state?.openedAt||status==='reading'||book.progress?
+  '继续阅读':'打开本书';
+}
+
+export function BookTitle({book,subtitle,onDetail,onHold,copy,source,showCover=true}){
+ const touch=useRef(null),suppress=useRef(0);
+ function cancel(){clearTimeout(touch.current?.timer);touch.current=null;}
+ useEffect(()=>()=>clearTimeout(touch.current?.timer),[]);
+ const context=()=>{cancel();suppress.current=Date.now()+700;onHold?.();};
+ return <button type="button" className="offline-item-info offline-book-title" aria-label={'查看图书详情：'+book.title}
+  onPointerDown={event=>{
+   if(!onHold||event.button!==0||!event.isPrimary)return;
+   suppress.current=0;
+   touch.current={x:event.clientX,y:event.clientY,timer:setTimeout(context,520)};
+  }} onPointerMove={event=>{
+   const p=touch.current;if(p&&Math.hypot(event.clientX-p.x,event.clientY-p.y)>12)cancel();
+  }} onPointerCancel={cancel} onPointerUp={cancel} onPointerLeave={cancel}
+  onContextMenu={event=>{if(onHold){event.preventDefault();if(Date.now()>suppress.current)context();}}}
+  onKeyDown={event=>{if(onHold&&(event.key==='ContextMenu'||event.shiftKey&&event.key==='F10')){event.preventDefault();context();}}}
+  onClick={()=>{if(Date.now()>suppress.current)onDetail();}}>
+  {showCover&&<MobileCover book={book} copy={copy} source={source}/>}<div><strong>{book.title}</strong>{subtitle&&<p>{subtitle}</p>}</div>
+ </button>;
+}
+
+function BookInfoEditor({editor,saving,setSaving,onSaved,onCancel}){
+ const [error,setError]=useState('');
+ const {book,scope,save}=editor;
+ return <form className="offline-book-editor" onSubmit={async event=>{
+  event.preventDefault();
+  if(saving)return;
+  const form=new FormData(event.currentTarget);
+  setError('');
+  try{
+   const values=Object.fromEntries(form),isbn=normalizeIsbn(values.isbn);
+   if(isbn===null)throw new Error('ISBN 校验失败，请检查号码和版次。');
+   const patch=bookInfoChanges(book,{...values,isbn});
+   if(Object.keys(patch).length){setSaving(true);await save(patch);}
+   onSaved();
+  }catch(error){setError(error?.message||'暂时无法保存，请重试。');}
+  finally{setSaving(false);}
+ }}>
+  <p className="offline-editor-scope">{scope==='nas'?'保存后会更新 NAS 上的图书资料。':'此次修改保存在手机上，适用于本机副本。'}</p>
+  <label>书名<input name="title" defaultValue={book.title??''} maxLength={240} required autoFocus/></label>
+  <label>作者<input name="author" defaultValue={book.author??''} maxLength={240}/></label>
+  <label>出版社<input name="publisher" defaultValue={book.publisher??''} maxLength={240}/></label>
+  <div className="offline-editor-pair">
+   <label>出版年份<input name="year" type="number" inputMode="numeric" min="1" max="9999" defaultValue={book.year??''}/></label>
+   <label>页数<input name="print_pages" type="number" inputMode="numeric" min="1" max="100000" defaultValue={book.print_pages??''}/></label>
+  </div>
+  <div className="offline-editor-pair">
+   <label>ISBN<input name="isbn" defaultValue={book.isbn??''} maxLength={30}/></label>
+   <label>系列<input name="series" defaultValue={book.series??''} maxLength={240}/></label>
+  </div>
+  <label>标签（逗号分隔）<input name="tags" defaultValue={(book.tags??[]).join('，')} maxLength={2000}/></label>
+  <label>简介<textarea name="description" rows={4} maxLength={4000} defaultValue={book.description??''} className="metadata-textarea"/></label>
+  {error&&<p className="error" role="alert">{error}</p>}
+  <div className="offline-editor-actions"><button type="button" disabled={saving} onClick={onCancel}>取消</button>
+   <button className="primary" disabled={saving}>{saving?'保存中…':'保存修改'}</button></div>
+ </form>;
+}
+
+function BookOcrStatus({entry,active}){
+ const [progress,setProgress]=useState(null),[phase,setPhase]=useState('');
+ const key=entry.key;
+ useEffect(()=>{
+  let live=true,last=0;
+  const hydrate=()=>{const old=last;void getOcrState(key).then(state=>{
+   if(live&&state&&old===last)setProgress(summarizeOcr(state.content,state.attempted));
+  }).catch(()=>{});};
+  const update=event=>{
+   if(event.detail.key!==key)return;
+   last++;
+   if(event.detail.progress)setProgress(event.detail.progress);
+   setPhase(event.detail.phase);
+   if(event.detail.phase==='idle')hydrate();
+  };
+  window.addEventListener('offline-ocr-progress',update);hydrate();
+  return()=>{live=false;window.removeEventListener('offline-ocr-progress',update);};
+ },[key]);
+ if(!progress?.total)return null;
+ const done=progress.processed>=progress.total;
+ return <section className="offline-book-ocr" aria-label="文字识别进展">
+  <div><strong>文字识别</strong><span>{done?'已处理完成':active||phase==='working'?'后台识别中':phase==='error'?'暂未完成':'等待后台识别'}</span></div>
+  <progress max={progress.total} value={progress.processed} aria-label="已处理页数"/>
+  <small>已处理 {progress.processed} / {progress.total} 页 · {progress.text} 页有文字</small>
+ </section>;
+}
+
+function BookTextProgress({entry}){
+ const [progress,setProgress]=useState(null);
+ useEffect(()=>{
+  let live=true,seen=false;
+  const update=event=>{if(event.detail.key===entry.key){seen=true;setProgress(event.detail);}};
+  window.addEventListener('offline-reflow',update);
+  void reflowProgress(entry.key).then(value=>{if(live&&!seen)setProgress(value);}).catch(()=>{});
+  return()=>{live=false;window.removeEventListener('offline-reflow',update);};
+ },[entry.key]);
+ if(!progress)return null;
+ const {phase,percent}=progress;
+ const status=({ready:'已完成',working:`重排中 · ${percent}%`,queued:`等待后台重排 · ${percent}%`,
+  ocr:'等待文字识别',empty:'暂无可重排的正文',error:'后台重排未完成，阅读时可重试'})[phase];
+ return <section className="offline-book-ocr" aria-label="文字重排进度">
+  <div><strong>文字重排</strong><span role="status">{status}</span></div>
+  <progress max={100} value={percent} aria-label="文字重排完成百分比"/>
+ </section>;
+}
+export function BookDetails({book,version,copy,source,ocrActive,editScope,onSave,onRead,onClose,onFacet}){
+ const [editor,setEditor]=useState(null),[saving,setSaving]=useState(false);
+ const [coverEditor,setCoverEditor]=useState(false);
+ const reading=readingSummary(book,copy?.state);
+ const facts=[['作者',<FacetLinks book={book} kind="author" onPick={onFacet} empty="未填写"/>],
+  ['出版社',<FacetLinks book={book} kind="publisher" onPick={onFacet} empty="未填写"/>],['出版年份',book.year||'未填写'],
+  ['ISBN',book.isbn||'未填写'],['系列',book.series||'未填写'],
+  ['纸书页数',book.print_pages||'未记录'],...(version?.format==='pdf'?[['PDF 文件页数',version.pages||'未记录']]:[]),['格式',version?.format?.toUpperCase()||'暂无可读版本'],
+  ['阅读状态',reading.label],['阅读进度',reading.percent==null?'暂无进度':reading.percent+'%']];
+ return <Dialog title={coverEditor?'更换封面':editor?'编辑图书信息':'图书详情'} className="offline-info-dialog"
+  onClose={()=>{if(!saving){if(coverEditor)setCoverEditor(false);else if(editor)setEditor(null);else onClose();}}}>
+  {coverEditor?<MobileCoverEditor book={book} copy={copy} source={source} version={version} scope={editScope} saving={saving} setSaving={setSaving} onSaved={()=>setCoverEditor(false)} onCancel={()=>setCoverEditor(false)}/>:
+   editor?<BookInfoEditor editor={editor} saving={saving} setSaving={setSaving} onSaved={()=>setEditor(null)} onCancel={()=>setEditor(null)}/>:<>
+  <div className="offline-detail-title"><MobileCover book={book} copy={copy} source={source}/><div><strong>{book.title}</strong>
+   <small>{copy?'可离线阅读':'NAS 图书'} · {reading.label}{reading.percent==null?'':` ${reading.percent}%`}</small></div></div>
+  <div className="offline-detail-actions">
+   {onRead&&<button className="primary" onClick={onRead}><BookOpen size={17} aria-hidden="true"/>{readingLabel(book,copy?.state)}</button>}
+   {editScope&&<button onClick={()=>setCoverEditor(true)}><ImageIcon size={16} aria-hidden="true"/>更换封面</button>}
+   {editScope&&<button onClick={()=>setEditor({scope:editScope,book:editScope==='local'?copy.book:book,save:onSave})}>
+    <Pencil size={16} aria-hidden="true"/>编辑信息</button>}
+  </div>
+  <dl className="offline-info-fields">{facts.map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+  {!!book.tags?.length&&<p className="metadata-tags"><FacetLinks book={book} kind="tag" onPick={onFacet}/></p>}
+  {!!book.description&&<section aria-label="简介"><h3>简介</h3><p className="metadata-description">{book.description}</p></section>}
+  {copy?.version.format==='pdf'&&<BookOcrStatus key={copy.key} entry={copy} active={ocrActive}/>}
+  {copy&&<BookTextProgress key={'layout:'+copy.key} entry={copy}/>}
+  </>}
+ </Dialog>;
+}
+
+export function BookActions({entry,onClose,onRemove}){
+ return <Dialog title="本机图书操作" className="offline-info-dialog" onClose={onClose}>
+  <p>{entry.book.title}</p>
+  <button className="offline-danger-action" onClick={onRemove}><Trash2 size={17} aria-hidden="true"/>移除本机副本</button>
+ </Dialog>;
+}

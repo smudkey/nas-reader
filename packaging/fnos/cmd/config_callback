@@ -1,0 +1,4 @@
+#!/bin/bash
+set -eu
+source "$TRIM_APPDEST/docker/lifecycle.sh"
+if [ "$(cat "$TRIM_PKGTMP/nas-reader-restart" 2>/dev/null || true)" = 1 ]; then reader_stop; reader_start; fi

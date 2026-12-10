@@ -1,0 +1,16 @@
+#!/bin/bash
+set -eu
+port="${wizard_port:-8765}"
+if ! [[ "$port" =~ ^[0-9]+$ ]] || [ "$port" -lt 1024 ] || [ "$port" -gt 65535 ]; then
+  printf '%s\n' "端口必须在1024至65535之间。" > "$TRIM_TEMP_LOGFILE"; exit 1
+fi
+for path in "${wizard_library_root:-}" "${wizard_library_root2:-}"; do
+  [ -z "$path" ] && continue
+  if ! [[ "$path" = /vol*/* ]] || [ ! -d "$path" ] || [[ "$path" = *':'* || "$path" = *$'\n'* ]]; then
+    printf '%s\n' "文档根目录无效或尚未授权。" > "$TRIM_TEMP_LOGFILE"; exit 1
+  fi
+done
+mkdir -p "$TRIM_PKGTMP"
+source "$TRIM_APPDEST/docker/lifecycle.sh"
+if reader_status; then printf '1' > "$TRIM_PKGTMP/nas-reader-restart"; else printf '0' > "$TRIM_PKGTMP/nas-reader-restart"; fi
+exit 0

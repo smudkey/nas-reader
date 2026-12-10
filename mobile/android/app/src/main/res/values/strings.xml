@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">NAS 书库</string>
+    <string name="title_activity_main">NAS 书库</string>
+    <string name="package_name">com.dongkuifeng.nasreader</string>
+    <string name="custom_url_scheme">com.dongkuifeng.nasreader</string>
+</resources>

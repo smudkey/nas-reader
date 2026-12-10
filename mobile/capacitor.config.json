@@ -1,0 +1,7 @@
+{
+  "appId": "com.dongkuifeng.nasreader",
+  "appName": "NAS 书库",
+  "webDir": "dist",
+  "android": {"allowMixedContent": false, "adjustMarginsForEdgeToEdge":"force"},
+  "ios": {"contentInset":"never"}
+}

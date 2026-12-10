@@ -1,0 +1,79 @@
+import {Capacitor,registerPlugin} from '@capacitor/core';
+import {parseNasOrigin} from './origin.mjs';
+import {modePreference,saveMode} from './local-collection.mjs';
+import {readLibraryView,saveLibraryView} from '@reader/libraryView.ts';
+import {version} from '../package.json';
+
+const reader=registerPlugin('NasReader'),form=document.querySelector('#connect-form'),address=document.querySelector('#address');
+const http=document.querySelector('#allow-http'),options=document.querySelector('#connection-options'),status=document.querySelector('#status');
+const badge=document.querySelector('#nas-status'),buttons=[...form.querySelectorAll('button')];
+document.querySelector('#app-version').textContent=version;
+const modes=document.querySelector('#reader-mode');
+const view=document.querySelector('#library-view');
+const restoreChoices=()=>{
+ view.querySelector(`input[value="${readLibraryView('list')}"]`).checked=true;
+ modes.querySelector(`input[value="${modePreference()}"]`).checked=true;
+};
+restoreChoices();window.addEventListener('pageshow',restoreChoices);
+view.addEventListener('change',event=>{if(event.target.checked)saveLibraryView(event.target.value);});
+const taskButton=document.querySelector('#nas-tasks'),taskStatus=document.querySelector('#nas-tasks-status');
+let configuredOrigin='';
+taskStatus.textContent='先设置 NAS 地址。';
+taskButton.addEventListener('click',async()=>{
+ if(!configuredOrigin)return;
+ taskButton.disabled=true;taskStatus.textContent='正在打开 NAS 书籍导入…';
+ try{await reader.connect({origin:configuredOrigin,allowHttp:configuredOrigin.startsWith('http:'),tasks:true});}
+ catch(error){taskStatus.textContent=error.message||'暂时无法打开 NAS 书籍导入。';}
+ finally{if(taskStatus.textContent==='正在打开 NAS 书籍导入…')taskStatus.textContent='';taskButton.disabled=!configuredOrigin;}
+});
+modes.addEventListener('change',event=>saveMode(event.target.value));
+let checking=0;
+const message=(value,error=false)=>{status.textContent=value;status.classList.toggle('error',error);status.hidden=!value;};
+const label=(value,state='local')=>{badge.textContent=value;badge.dataset.state=state;};
+function fill(origin){address.value=origin;http.checked=origin.startsWith('http:');options.open=http.checked;}
+async function check(load=false){
+ if(!Capacitor.isNativePlatform())return;
+ const ticket=++checking;
+ try{
+  const {origin}=await reader.getProfile();
+  if(ticket!==checking)return;
+  if(origin!==configuredOrigin||!origin)taskStatus.textContent=origin?'':'先设置 NAS 地址。';
+  configuredOrigin=origin;taskButton.disabled=!origin;
+  if(load&&origin&&!address.value)fill(origin);
+  if(!origin){label('尚未设置');return;}
+  label('检查登录状态…');
+  await reader.offlineRequest({path:'/api/mobile/identity'});
+  if(ticket!==checking)return;
+  label('已登录 NAS','connected');
+  import('./offline-client.mjs').then(module=>module.syncOffline()).catch(()=>{});
+ }catch(error){
+  if(ticket===checking){const needsLogin=String(error.code)==='401';label(needsLogin?'尚未登录':'暂不可用',needsLogin?'local':'unavailable');}
+ }
+}
+window.addEventListener('focus',()=>void check());
+window.addEventListener('online',()=>void check());window.addEventListener('offline',()=>void check());
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)void check();});
+void check(true);
+const clearFeedback=()=>{address.removeAttribute('aria-invalid');message('');};
+address.addEventListener('input',clearFeedback);http.addEventListener('change',clearFeedback);
+form.addEventListener('submit',async event=>{
+ event.preventDefault();
+ if(buttons.some(button=>button.disabled))return;
+ let origin;
+ try{origin=parseNasOrigin(address.value,http.checked);address.removeAttribute('aria-invalid');}catch(error){message(error.message||'地址无效。',true);address.setAttribute('aria-invalid','true');address.focus();return;}
+ if(!Capacitor.isNativePlatform()){message('请在安装后的手机应用中设置 NAS。');return;}
+ const login=event.submitter?.value!=='save';
+ const submit=event.submitter;
+ const caption=submit?.textContent;
+ for(const button of buttons)button.disabled=true;
+ if(submit)submit.textContent=login?'正在打开登录…':'正在保存…';
+ message('');
+ try{
+  checking++;
+  await reader.saveProfile({origin,allowHttp:http.checked});
+  fill(origin);
+  if(login)await reader.connect({origin,allowHttp:http.checked});
+  else message('NAS 地址已保存。暂不连接也能使用本机书库。');
+ }catch(error){message(error.message||'无法连接 NAS，已保留本机书库。',true);}
+ finally{if(submit)submit.textContent=caption;for(const button of buttons)button.disabled=false;void check();}
+});

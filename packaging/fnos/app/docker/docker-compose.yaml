@@ -1,0 +1,68 @@
+services:
+  app:
+    container_name: nas-reader-web
+    image: __NAS_READER_RUNTIME_IMAGE__
+    pull_policy: never
+    restart: unless-stopped
+    user: "${TRIM_UID}:${TRIM_GID}"
+    ports:
+      - "${wizard_port:-8765}:8765"
+    environment:
+      DATA_DIR: /data
+      LIBRARY_DIRS: /library:/library2
+      LIBRARY_HOST_ROOT_1: "${READER_LIBRARY_ROOT_1:?Set document root}"
+      LIBRARY_HOST_ROOT_2: "${READER_LIBRARY_ROOT_2:?Set document root}"
+      RUN_WORKER: "0"
+    volumes:
+      - type: bind
+        source: ./package-info.json
+        target: /run/nas-reader/package-info.json
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: "${TRIM_PKGVAR}"
+        target: /data
+        bind: {create_host_path: false}
+      - type: bind
+        source: "${READER_LIBRARY_ROOT_1}"
+        target: /library
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: "${READER_LIBRARY_ROOT_2}"
+        target: /library2
+        read_only: true
+        bind: {create_host_path: false}
+  worker:
+    container_name: nas-reader-worker
+    cpus: "1.0"
+    mem_limit: 1536m
+    image: __NAS_READER_RUNTIME_IMAGE__
+    pull_policy: never
+    depends_on:
+      app:
+        condition: service_healthy
+    restart: unless-stopped
+    user: "${TRIM_UID}:${TRIM_GID}"
+    command: ["python","-m","app.worker"]
+    healthcheck:
+      disable: true
+    environment:
+      DATA_DIR: /data
+      LIBRARY_DIRS: /library:/library2
+      OCR_LANGUAGES: chi_sim+eng
+    volumes:
+      - type: bind
+        source: "${TRIM_PKGVAR}"
+        target: /data
+        bind: {create_host_path: false}
+      - type: bind
+        source: "${READER_LIBRARY_ROOT_1}"
+        target: /library
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: "${READER_LIBRARY_ROOT_2}"
+        target: /library2
+        read_only: true
+        bind: {create_host_path: false}

@@ -1,0 +1,167 @@
+package com.dongkuifeng.nasreader;
+
+import android.content.Context;
+import android.webkit.CookieManager;
+import com.getcapacitor.JSObject;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+import org.json.JSONObject;
+import org.json.JSONTokener;
+
+final class OfflineNasTransport {
+    private static final String ID = "[0-9a-f]{32}";
+    private static final Pattern GET = Pattern.compile("/api/(?:about|books|shelves|preferences|mobile/identity|mobile/wishlist|mobile/state/" + ID
+        + "|mobile/cover/" + ID + "|versions/" + ID + "/content\\?structure=true)");
+    private static final Pattern BOOK_COVER = Pattern.compile("/api/mobile/cover/" + ID);
+    private static final Pattern SHELF_ORDER = Pattern.compile("/api/shelves/" + ID + "/books/order");
+    private static final Pattern BOOK_METADATA = Pattern.compile("/api/books/" + ID);
+    private static final Pattern SHELF_ADD = Pattern.compile("/api/shelves/" + ID + "/books");
+    private static final Pattern SESSION = Pattern.compile("(?:^|;\\s*)(reader_session=[A-Za-z0-9_-]{43})(?=;|$)");
+    private static final Pattern FILE = Pattern.compile("[0-9a-f]{64}_" + ID + "_" + ID + "_[0-9a-f]{32}\\.(?:pdf|epub)");
+    private static final long FILE_LIMIT = 300L * 1024 * 1024;
+    private static final long JSON_LIMIT = 48L * 1024 * 1024;
+    private final Context context;
+    private final URI origin;
+
+    OfflineNasTransport(Context context) {
+        this.context = context;
+        String stored = context.getSharedPreferences("nas-reader", Context.MODE_PRIVATE).getString("origin", "");
+        origin = stored == null || stored.isEmpty() ? null : NasOrigin.parse(stored, stored.startsWith("http://"));
+    }
+
+    JSObject request(String path, JSONObject body) throws Exception {
+        boolean reorder = path != null && SHELF_ORDER.matcher(path).matches() && body != null;
+        boolean editBook = path != null && BOOK_METADATA.matcher(path).matches() && body != null;
+        boolean cover = path != null && BOOK_COVER.matcher(path).matches();
+        boolean sync = (cover || "/api/mobile/wishlist".equals(path) || "/api/mobile/sync".equals(path) || "/api/mobile/import".equals(path) || "/api/mobile/pdf-text".equals(path) ||
+            "/api/shelves".equals(path) || path != null && SHELF_ADD.matcher(path).matches()) && body != null;
+        if (!sync && !reorder && !editBook && (path == null || !GET.matcher(path).matches() || body != null))
+            throw new OfflineError("不支持此书库操作。", 400);
+        HttpURLConnection conn = open(path);
+        try {
+            if (cover) {
+                if (body == null) conn.setConnectTimeout(2500);
+                conn.setReadTimeout(body == null ? 4000 : 25000);
+            }
+            conn.setRequestProperty("Accept", "application/json");
+            if (sync || reorder || editBook) {
+                byte[] data = body.toString().getBytes(StandardCharsets.UTF_8);
+                if (data.length > 400_000) throw new OfflineError("单条记录太长。", 413);
+                conn.setRequestMethod(editBook ? "PATCH" : reorder ? "PUT" : "POST");
+                conn.setDoOutput(true);
+                conn.setRequestProperty("Content-Type", "application/json");
+                conn.setFixedLengthStreamingMode(data.length);
+                try (java.io.OutputStream out = conn.getOutputStream()) { out.write(data); }
+            }
+            checkResponse(conn);
+            try (InputStream input = conn.getInputStream(); ByteArrayOutputStream buffer = new ByteArrayOutputStream()) {
+                copy(input, buffer, cover ? 160_000L : JSON_LIMIT, cover ? 15_000L : 120_000L);
+                JSObject result = new JSObject();
+                result.put("value", new JSONTokener(new String(buffer.toByteArray(), StandardCharsets.UTF_8)).nextValue());
+                return result;
+            }
+        } finally { conn.disconnect(); }
+    }
+
+    JSObject download(String library, String version, String format) throws Exception {
+        if (library == null || version == null || !library.matches(ID) || !version.matches(ID)
+                || !("pdf".equals(format) || "epub".equals(format)))
+            throw new OfflineError("文件版本无效。", 400);
+        HttpURLConnection connection = open("/api/versions/" + version + "/file" + ("pdf".equals(format) ? "?original=true" : ""));
+        File temporary = null;
+        try {
+            connection.setRequestProperty("Accept-Encoding", "identity");
+            checkResponse(connection);
+            long length = connection.getContentLength();
+            if (length > FILE_LIMIT) throw new OfflineError("文件超过 300 MB，无法下载。", 413);
+            byte[] fingerprint = MessageDigest.getInstance("SHA-256").digest(origin.toString().getBytes(StandardCharsets.UTF_8));
+            StringBuilder hex = new StringBuilder(64);
+            for (byte b : fingerprint) hex.append(String.format(java.util.Locale.ROOT, "%02x", b & 255));
+            String name = hex + "_" + library + "_" + version + "_"
+                + java.util.UUID.randomUUID().toString().replace("-", "") + "." + format;
+            File dir = directory(), file = new File(dir, name);
+            temporary = File.createTempFile("download-", ".part", dir);
+            long count;
+            try (InputStream input = connection.getInputStream(); FileOutputStream out = new FileOutputStream(temporary)) {
+                count = copy(input, out, FILE_LIMIT, 900_000L);
+                out.getFD().sync();
+            }
+            if (count < 1 || length >= 0 && count != length || !temporary.renameTo(file)) throw new IOException("Incomplete download");
+            JSObject result = new JSObject();
+            result.put("key", name);result.put("uri", android.net.Uri.fromFile(file).toString());result.put("bytes", count);
+            return result;
+        } finally {
+            connection.disconnect();
+            if (temporary != null && temporary.exists()) temporary.delete();
+        }
+    }
+
+    void remove(String key) throws Exception {
+        if (key == null || !FILE.matcher(key).matches()) throw new OfflineError("文件不存在。", 404);
+        File path = new File(directory(), key);
+        if (path.exists() && !path.delete()) throw new IOException("Can't remove offline file");
+    }
+
+    private File directory() throws IOException {
+        File dir = new File(context.getFilesDir(), "offline-books");
+        if (!dir.isDirectory() && !dir.mkdirs() && !dir.isDirectory()) throw new IOException("Can't open offline directory");
+        return dir;
+    }
+
+    private HttpURLConnection open(String path) throws Exception {
+        if (origin == null) throw new OfflineError("请先连接 NAS 并登录书库。", 401);
+        String address = origin + path;
+        String cookie = sessionCookie(CookieManager.getInstance().getCookie(address));
+        if (cookie == null) throw new OfflineError("请先连接 NAS 并登录书库。", 401);
+        HttpURLConnection conn = (HttpURLConnection) URI.create(address).toURL().openConnection();
+        conn.setInstanceFollowRedirects(false);
+        conn.setConnectTimeout(5000);conn.setReadTimeout(10000);conn.setUseCaches(false);
+        conn.setRequestProperty("Cookie", cookie);conn.setRequestProperty("X-Requested-With", "NASReader");
+        return conn;
+    }
+
+    static String sessionCookie(String header) {
+        Matcher match = SESSION.matcher(header == null ? "" : header);
+        return match.find() ? match.group(1) : null;
+    }
+
+    private static void checkResponse(HttpURLConnection c) throws Exception {
+        int status = c.getResponseCode();
+        if (status == 200) return;
+        String message = status == 401 ? "登录已失效，请重新连接 NAS 登录。" : "NAS 未完成操作（" + status + "）。";
+        try (InputStream input = c.getErrorStream(); ByteArrayOutputStream buffer = new ByteArrayOutputStream()) {
+            if (input != null) {
+                copy(input, buffer, 8192, 10_000L);
+                Object detail = new JSONObject(new String(buffer.toByteArray(), StandardCharsets.UTF_8)).opt("detail");
+                if (detail instanceof String) message = (String) detail;
+            }
+        } catch (Exception ignored) {}
+        throw new OfflineError(message, status);
+    }
+
+    private static long copy(InputStream input, java.io.OutputStream out, long limit, long timeout) throws Exception {
+        long start = android.os.SystemClock.elapsedRealtime(), total = 0;
+        byte[] chunk = new byte[32 * 1024];
+        for (int n; (n = input.read(chunk)) != -1;) {
+            total += n;
+            if (total > limit) throw new OfflineError("响应文件过大。", 413);
+            if (android.os.SystemClock.elapsedRealtime() - start > timeout) throw new IOException("Offline transport timed out");
+            out.write(chunk, 0, n);
+        }
+        return total;
+    }
+
+    static final class OfflineError extends IOException {
+        final int status;
+        OfflineError(String message, int status) { super(message); this.status = status; }
+    }
+}

@@ -1,0 +1,6 @@
+/dist/
+/node_modules/
+*.p12
+*.jks
+*.keystore
+*.pass

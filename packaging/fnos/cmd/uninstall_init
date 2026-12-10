@@ -1,0 +1,4 @@
+#!/bin/bash
+set -eu
+source "$TRIM_APPDEST/docker/lifecycle.sh"
+reader_remove
