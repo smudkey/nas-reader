@@ -29,6 +29,29 @@ def test_package_metadata_distinguishes_unsigned_candidate_from_signed_build(cli
  path.write_text(json.dumps({'app_id':'other-app','version':VERSION,'signature':'developer-signed','channel':'release'}))
  assert client.get('/api/about').json()['signature']=='unverified'
 
+def test_new_native_package_reports_signed_identity_and_keeps_mobile_session_compatible(monkeypatch,tmp_path):
+ from app.main import create_app
+ monkeypatch.setenv('READER_FNOS_APP_ID','dk-nas-reader')
+ path=tmp_path/'package-info.json'
+ monkeypatch.setenv('READER_PACKAGE_INFO',str(path))
+ fields={'app_id':'dk-nas-reader','version':VERSION,'signature':'developer-signed','channel':'release'}
+ path.write_text(json.dumps(fields))
+ app=create_app(tmp_path/'data',[],False)
+ with TestClient(app,headers={'X-Requested-With':'NASReader'}) as client:
+  token=(app.state.store.root/'setup-token.txt').read_text().strip()
+  response=client.post('/api/auth/setup',json={'token':token,'password':'QA-Release-2026!'})
+  assert response.status_code==200
+  value=client.get('/api/about').json()
+  assert {key:value[key] for key in fields}==fields
+  assert 'reader_session' in response.cookies
+  session=client.cookies['reader_session']
+  with TestClient(app,cookies={'reader_session':session}) as mobile_client:
+   assert mobile_client.get('/api/about').status_code==200
+  path.write_text(json.dumps({**fields,'app_id':'nas-reader'}))
+  assert client.get('/api/about').json()['signature']=='unverified'
+  assert client.post('/api/auth/logout').status_code==200
+  assert client.get('/api/about').status_code==401
+
 @pytest.mark.parametrize('bad',[{'fontSize':'large'},{'fontSize':1000},{'lineHeight':0},{'margin':-2},{'theme':'other'},{'font':'url(external)'},{'swipeToTurn':'false'},{'textWidth':999999},{'unknown':True}])
 def test_invalid_preferences_cannot_break_the_reader_or_replace_saved_values(client,bad):
  assert client.patch('/api/preferences',json={'fontSize':24,'theme':'warm'}).status_code==200

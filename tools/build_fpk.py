@@ -3,6 +3,8 @@ import argparse,hashlib,json,re,shutil,subprocess,tarfile,tempfile
 from pathlib import Path
 from image_identity import image_identities
 ROOT=Path(__file__).resolve().parents[1]
+FNOS_APP_ID='dk-nas-reader'
+FNOS_IMAGE=f'{FNOS_APP_ID}-local'
 
 def signing_arguments(development,key,cert):
     if development:
@@ -16,7 +18,7 @@ def signing_arguments(development,key,cert):
     return ['--key',str(paths[0]),'--cert',str(paths[1])]
 
 def package_information(version,development):
-    return {'app_id':'nas-reader','version':version,'channel':'candidate' if development else 'release','signature':'unsigned' if development else 'developer-signed'}
+    return {'app_id':FNOS_APP_ID,'version':version,'channel':'candidate' if development else 'release','signature':'unsigned' if development else 'developer-signed'}
 
 def check_inputs(folder):
     for path in Path(folder).rglob('*'):
@@ -44,7 +46,7 @@ def verify_package_mode(package,development):
 def render_runtime_image(folder,reference):
     """Keep the image checked by the lifecycle and both Compose services in sync."""
     placeholder='__NAS_READER_RUNTIME_IMAGE__'
-    if not re.fullmatch(r'nas-reader-local:[0-9]+\.[0-9]+\.[0-9]+',reference):
+    if not re.fullmatch(rf'{FNOS_IMAGE}:[0-9]+\.[0-9]+\.[0-9]+',reference):
         raise ValueError('Invalid offline runtime image reference.')
     replacements=[]
     for name,pattern,count in [
@@ -62,11 +64,12 @@ def render_runtime_image(folder,reference):
 def stage_inputs(args):
     fields=dict(line.split('=',1) for line in (ROOT/'packaging/fnos/manifest').read_text(encoding='utf-8').splitlines() if '=' in line)
     version=fields['version'].strip()
+    if fields.get('appname')!=FNOS_APP_ID:raise ValueError('fnOS manifest does not match the registered package ID.')
     if fields.get('source')!='thirdparty':raise ValueError('The real application source must remain thirdparty.')
     code_version=re.search(r"^VERSION=['\"]([^'\"]+)['\"]",(ROOT/'backend/app/release.py').read_text(encoding='utf-8'),re.M)
     if not code_version or code_version[1]!=version or json.loads((ROOT/'frontend/package.json').read_text(encoding='utf-8'))['version']!=version:raise ValueError('Backend, frontend and fnOS versions must match before release.')
     archive=args.image_archive.resolve();metadata=json.loads(Path(str(archive)+'.json').read_text(encoding='utf-8'))
-    if metadata.get('os')!='linux' or metadata.get('architecture')!='amd64' or metadata.get('image')!='nas-reader-local:'+version:raise ValueError('Offline image architecture/tag does not match the fnOS package.')
+    if metadata.get('os')!='linux' or metadata.get('architecture')!='amd64' or metadata.get('image')!=f'{FNOS_IMAGE}:{version}':raise ValueError('Offline image architecture/tag does not match the fnOS package.')
     if not re.fullmatch(r'sha256:[0-9a-f]{64}',metadata.get('image_id','')):raise ValueError('Invalid offline image ID.')
     with archive.open('rb') as stream:digest=hashlib.file_digest(stream,'sha256').hexdigest()
     if digest!=metadata.get('sha256'):raise ValueError('Offline image archive checksum mismatch.')
@@ -74,8 +77,8 @@ def stage_inputs(args):
     frontend=(args.frontend_dist or ROOT/'frontend/dist').resolve()
     if not (frontend/'index.html').is_file():raise ValueError('Build a clean frontend first.')
     for folder in [ROOT/'packaging/fnos',ROOT/'backend/app',frontend]:check_inputs(folder)
-    stage=(ROOT/'packaging/build/nas-reader').resolve()
-    assert stage.is_relative_to((ROOT/'packaging/build').resolve()) and stage.name=='nas-reader'
+    stage=(ROOT/'packaging/build'/FNOS_APP_ID).resolve()
+    assert stage.is_relative_to((ROOT/'packaging/build').resolve()) and stage.name==FNOS_APP_ID
     if stage.exists():shutil.rmtree(stage)
     shutil.copytree(ROOT/'packaging/fnos',stage)
     render_runtime_image(stage/'app/docker',metadata['image'])
@@ -113,7 +116,7 @@ def main(argv=None):
         verify_package_mode(packages[0],args.development)
         output=(args.output_dir or ROOT/'dist').resolve();output.mkdir(parents=True,exist_ok=True)
         suffix='-rc.1-fnos-offline-dev.fpk' if args.development else '-fnos-offline.fpk'
-        target=output/('nas-reader-'+version+suffix);partial=target.with_name(target.name+'.part')
+        target=output/(FNOS_APP_ID+'-'+version+suffix);partial=target.with_name(target.name+'.part')
         shutil.copyfile(packages[0],partial);partial.replace(target)
         with target.open('rb') as stream:digest=hashlib.file_digest(stream,'sha256').hexdigest()
         record={**package_information(version,args.development),'package':target.name,'size_bytes':target.stat().st_size,'sha256':digest,'signature_metadata_present':not args.development}

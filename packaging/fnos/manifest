@@ -1,4 +1,4 @@
-appname=nas-reader
+appname=dk-nas-reader
 version=1.2.14
 display_name=NAS 书库
 desc=私人图书管理与阅读，支持 NAS 多目录扫描、PDF/EPUB/TXT/Markdown、笔记、书签与阅读统计。内置离线运行镜像，需先安装并启动 Docker。
@@ -8,7 +8,7 @@ maintainer=Dong Kuifeng
 distributor=Dong Kuifeng
 os_min_version=1.2.1200
 desktop_uidir=ui
-desktop_applaunchname=nas-reader.main
+desktop_applaunchname=dk-nas-reader.main
 service_port=${wizard_port}
 checkport=true
 ctl_stop=true

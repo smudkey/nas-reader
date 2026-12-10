@@ -2,6 +2,9 @@
 # Only fnOS control scripts run as root. The web/worker UID is the package user.
 set -eu
 READER_IMAGE=__NAS_READER_RUNTIME_IMAGE__
+READER_PROJECT=dk-nas-reader
+READER_WEB="${READER_PROJECT}-web"
+READER_WORKER="${READER_PROJECT}-worker"
 reader_fail() {
   printf '%s\n' "$*" >&2
   if [ -n "${TRIM_TEMP_LOGFILE:-}" ]; then printf '%s\n' "$*" > "$TRIM_TEMP_LOGFILE"; fi
@@ -13,8 +16,8 @@ reader_docker() {
 }
 reader_env() {
   : "${TRIM_APPDEST:?}" "${TRIM_PKGVAR:?}"
-  export TRIM_UID="${TRIM_UID:-$(id -u "${TRIM_USERNAME:-nas-reader}")}"
-  export TRIM_GID="${TRIM_GID:-$(id -g "${TRIM_USERNAME:-nas-reader}")}"
+  export TRIM_UID="${TRIM_UID:-$(id -u "${TRIM_USERNAME:-$READER_PROJECT}")}"
+  export TRIM_GID="${TRIM_GID:-$(id -g "${TRIM_USERNAME:-$READER_PROJECT}")}"
   [[ "$TRIM_UID" =~ ^[0-9]+$ && "$TRIM_GID" =~ ^[0-9]+$ ]] && [ "$TRIM_UID" -gt 0 ] || reader_fail '未取得飞牛专用应用用户，已停止以避免容器使用 root。'
   local shared="${TRIM_DATA_SHARE_PATHS:-}"
   shared="${shared%%:*}"
@@ -31,7 +34,7 @@ reader_data() {
   # app-writable child as root. Log parents stay outside the container bind.
   mkdir -p "$TRIM_PKGVAR"
   chown "$TRIM_UID:$TRIM_GID" "$TRIM_PKGVAR/"
-  local logroot="${READER_SYSTEM_LOG_DIR:-/var/log/nas-reader}"
+  local logroot="${READER_SYSTEM_LOG_DIR:-/var/log/$READER_PROJECT}"
   case "$logroot" in "$TRIM_PKGVAR"|"$TRIM_PKGVAR"/*) reader_fail '控制日志目录不能放在应用可写的数据目录内。';; esac
   [ ! -L "$logroot" ] || reader_fail '控制日志目录不能是符号链接。'
   install -d -m 700 -o 0 -g 0 "$logroot"
@@ -41,9 +44,9 @@ reader_data() {
 }
 reader_owned() {
   local name project
-  for name in nas-reader-web nas-reader-worker; do
+  for name in "$READER_WEB" "$READER_WORKER"; do
     project="$(docker inspect --format '{{ index .Config.Labels "com.docker.compose.project" }}' "$name" 2>/dev/null || true)"
-    [ -z "$project" ] || [ "$project" = nas-reader ] || reader_fail "容器名称 $name 已被其他项目占用，未修改该容器。"
+    [ -z "$project" ] || [ "$project" = "$READER_PROJECT" ] || reader_fail "容器名称 $name 已被其他项目占用，未修改该容器。"
   done
 }
 reader_image_matches() {
@@ -68,7 +71,7 @@ reader_load_image() {
   fi
   reader_image_matches || reader_fail "运行镜像身份校验失败，实际 ID 已记录。日志：$READER_LOG"
 }
-reader_compose() { docker compose -p nas-reader -f "$TRIM_APPDEST/docker/docker-compose.yaml" "$@"; }
+reader_compose() { docker compose -p "$READER_PROJECT" -f "$TRIM_APPDEST/docker/docker-compose.yaml" "$@"; }
 reader_install() {
   reader_docker; reader_env check; reader_data; reader_load_image
   if [ ! -f "$TRIM_PKGVAR/reader.sqlite3" ]; then
@@ -101,10 +104,10 @@ reader_stop() {
 }
 reader_status() {
   local name
-  for name in nas-reader-web nas-reader-worker; do
+  for name in "$READER_WEB" "$READER_WORKER"; do
     [ "$(docker inspect --format '{{.State.Running}}' "$name" 2>/dev/null || true)" = true ] || return 3
   done
-  [ "$(docker inspect --format '{{.State.Health.Status}}' nas-reader-web 2>/dev/null || true)" = healthy ] || return 3
+  [ "$(docker inspect --format '{{.State.Health.Status}}' "$READER_WEB" 2>/dev/null || true)" = healthy ] || return 3
 }
 reader_remove() {
   reader_docker; reader_env; reader_data; reader_owned

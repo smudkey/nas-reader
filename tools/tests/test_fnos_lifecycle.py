@@ -6,7 +6,7 @@ SOURCE=Path(__file__).resolve().parents[2]/'packaging/fnos'
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from build_fpk import render_runtime_image
 IMAGE_ID='sha256:'+'a'*64
-TEST_IMAGE='nas-reader-local:9.8.7'
+TEST_IMAGE='dk-nas-reader-local:9.8.7'
 DOCKER_SHIM=r'''#!/usr/bin/env python3
 import json,os,sys
 from pathlib import Path
@@ -33,7 +33,7 @@ if a[0]=='run':
 if a[0]=='inspect':
  if not (s/'running').exists():sys.exit(1)
  fmt=a[a.index('--format')+1]
- print('healthy' if 'Health.Status' in fmt else 'nas-reader' if 'Labels' in fmt else 'true')
+ print('healthy' if 'Health.Status' in fmt else a[-1].rsplit('-',1)[0] if 'Labels' in fmt else 'true')
  sys.exit(0)
 if a[0]=='compose':
  if 'build' in a or 'pull' in a:print('pull access denied: unpublished local image',file=sys.stderr);sys.exit(9)
@@ -88,6 +88,17 @@ class NativeInstallTests(unittest.TestCase):
         self.ok('install_callback')
     def calls(self):return [json.loads(x) for x in (self.state/'calls').read_text().splitlines()]
 
+    def test_registered_app_uses_only_its_own_compose_project_and_containers(self):
+        self.install();self.ok('main','start');self.ok('main','status');self.ok('main','stop')
+        projects=[a[a.index('-p')+1] for a in self.calls() if a[0]=='compose' and '-p' in a]
+        inspected={a[-1] for a in self.calls() if a[0]=='inspect'}
+        self.assertTrue(projects)
+        self.assertEqual(set(projects),{'dk-nas-reader'})
+        self.assertEqual(inspected,{'dk-nas-reader-web','dk-nas-reader-worker'})
+        compose=(self.package/'app/docker/docker-compose.yaml').read_text()
+        self.assertIn('container_name: dk-nas-reader-web',compose)
+        self.assertIn('container_name: dk-nas-reader-worker',compose)
+
     def test_clean_install_loads_image_before_start_without_remote_pull(self):
         self.install();self.assertEqual((self.data/'bootstrap-password').read_text(),self.env['wizard_admin_password'])
         self.ok('main','start');self.ok('main','status')
@@ -127,7 +138,7 @@ class NativeInstallTests(unittest.TestCase):
         config=self.package/'app/docker/docker-compose.yaml'
         config.write_text(config.read_text().replace(TEST_IMAGE,'nas-reader-local:1.0.3'),encoding='utf-8')
         with self.assertRaisesRegex(ValueError,'docker-compose.yaml'):
-            render_runtime_image(self.package/'app/docker','nas-reader-local:9.8.8')
+            render_runtime_image(self.package/'app/docker','dk-nas-reader-local:9.8.8')
     def test_reinstall_config_stop_uninstall_preserve_data_and_originals(self):
         db=self.data/'reader.sqlite3';db.write_bytes(b'existing database and credentials')
         book=self.docs/'book.txt';book.write_text('NAS original')

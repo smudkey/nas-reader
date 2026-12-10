@@ -11,6 +11,20 @@ class ReleasePolicyTests(unittest.TestCase):
   self.assertEqual(signing_arguments(True,None,None),['--nosign'])
   self.assertEqual(package_information('1.0.0',True)['signature'],'unsigned')
   self.assertEqual(package_information('1.0.0',False)['channel'],'release')
+ def test_registered_id_matches_the_manifest_resources_and_release_metadata(self):
+  fnos=Path(__file__).resolve().parents[2]/'packaging/fnos'
+  registered='dk-nas-reader'
+  fields=dict(line.split('=',1) for line in (fnos/'manifest').read_text(encoding='utf-8').splitlines() if '=' in line)
+  privilege=json.loads((fnos/'config/privilege').read_text(encoding='utf-8'))
+  resources=json.loads((fnos/'config/resource').read_text(encoding='utf-8'))
+  desktop=json.loads((fnos/'app/ui/config').read_text(encoding='utf-8'))
+  self.assertEqual(fields['appname'],registered)
+  self.assertEqual(fields['display_name'],'NAS 书库')
+  self.assertEqual(fields['desktop_applaunchname'],registered+'.main')
+  self.assertIn(fields['desktop_applaunchname'],desktop['.url'])
+  self.assertEqual((privilege['username'],privilege['groupname']),(registered,registered))
+  self.assertEqual(resources['data-share']['shares'][0]['name'],registered+'/documents')
+  self.assertEqual(package_information(fields['version'],False)['app_id'],registered)
  def test_incomplete_or_contradictory_credentials_are_rejected(self):
   for args in [(False,self.root/'key',None),(True,self.root/'key',self.root/'crt')]:
    with self.assertRaises(ValueError):signing_arguments(*args)

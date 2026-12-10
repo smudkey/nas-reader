@@ -1,6 +1,6 @@
 services:
   app:
-    container_name: nas-reader-web
+    container_name: dk-nas-reader-web
     image: __NAS_READER_RUNTIME_IMAGE__
     pull_policy: never
     restart: unless-stopped
@@ -9,6 +9,7 @@ services:
       - "${wizard_port:-8765}:8765"
     environment:
       DATA_DIR: /data
+      READER_FNOS_APP_ID: dk-nas-reader
       LIBRARY_DIRS: /library:/library2
       LIBRARY_HOST_ROOT_1: "${READER_LIBRARY_ROOT_1:?Set document root}"
       LIBRARY_HOST_ROOT_2: "${READER_LIBRARY_ROOT_2:?Set document root}"
@@ -16,7 +17,7 @@ services:
     volumes:
       - type: bind
         source: ./package-info.json
-        target: /run/nas-reader/package-info.json
+        target: /run/dk-nas-reader/package-info.json
         read_only: true
         bind: {create_host_path: false}
       - type: bind
@@ -34,7 +35,7 @@ services:
         read_only: true
         bind: {create_host_path: false}
   worker:
-    container_name: nas-reader-worker
+    container_name: dk-nas-reader-worker
     cpus: "1.0"
     mem_limit: 1536m
     image: __NAS_READER_RUNTIME_IMAGE__

@@ -20,7 +20,7 @@
       },
       {
         "type": "tips",
-        "helpText": "应用由飞牛应用中心管理，已内置离线运行镜像，无需现场拉取或编译。请先安装并启动飞牛 Docker 应用。安装后在应用设置的授权目录中，授予 nas-reader 应用用户文档目录读取权限。"
+        "helpText": "应用由飞牛应用中心管理，已内置离线运行镜像，无需现场拉取或编译。请先安装并启动飞牛 Docker 应用。安装后在应用设置的授权目录中，授予 dk-nas-reader 应用用户文档目录读取权限。"
       },
       {
         "type": "password",
@@ -42,7 +42,7 @@
         "field": "wizard_library_root",
         "label": "文档根目录1（NAS绝对路径，可选）",
         "initValue": "",
-        "helpText": "例如 /vol1/1000/图书。留空时使用应用自动创建的 nas-reader/documents 共享目录。"
+        "helpText": "例如 /vol1/1000/图书。留空时使用应用自动创建的 dk-nas-reader/documents 共享目录。"
       },
       {
         "type": "text",
