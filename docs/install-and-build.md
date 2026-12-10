@@ -2,12 +2,73 @@
 
 ## 通过 Docker Compose 部署
 
-1. 在 NAS 或 Linux 主机上安装 Docker Engine 和 Compose 插件。
-2. 复制 `.env.example` 为 `.env`。填入已存在的藏书目录 `READER_LIBRARY` 和应用数据目录 `READER_DATA`。让配置的 `READER_UID` / `READER_GID` 可以读取藏书、写入数据目录。
-3. 运行 `docker compose up -d --build`。浏览器打开 `http://<NAS 地址>:8765`；如果修改了 `READER_PORT`，使用实际端口。从数据目录的 `setup-token.txt` 读取首次设置码，并在页面设置管理员密码。不要分享设置码。
-4. 在「设置 → 文档目录」添加需要扫描的目录。Compose 部署将配置的藏书目录以只读方式挂载到容器的 `/library`；应用数据和上传文件独立存入 `/data`。
+### 1. 准备 NAS 和源码
 
-建议备份应用数据目录和原始藏书。若通过反向代理访问，使用可信 HTTPS，在代理传递原始 Host 并在书库配置 `COOKIE_SECURE=1` 后重建服务。
+飞牛 fnOS 用户先在「应用中心」安装并启动 Docker。其他 NAS 或 Linux 主机需要 Docker Engine 和 Compose 插件。在 NAS 终端（或用 SSH 登录）确认能够使用 Docker。首次构建需要访问容器镜像和依赖仓库；运行时无需为本地 OCR 另配云服务。
+
+```sh
+docker version
+docker compose version
+git clone --branch v1.2.14 https://github.com/smudkey/nas-reader.git
+cd nas-reader
+cp .env.example .env
+```
+
+也可以下载 [v1.2.14 的 Source code 压缩包](https://github.com/smudkey/nas-reader/releases/tag/v1.2.14)，在 NAS 解压后进入有 `compose.yaml` 的项目根目录，再复制配置文件。
+
+### 2. 创建目录并配置 .env
+
+准备一个已有的藏书目录和一个独立的可写数据目录，使用两个不同的绝对路径。以下路径是示例，按你的 NAS 存储方式替换。
+
+```dotenv
+READER_PORT=8765
+READER_UID=1000
+READER_GID=1000
+READER_DATA=/srv/nas-reader/data
+READER_LIBRARY=/srv/books
+COOKIE_SECURE=0
+```
+
+| 配置 | 如何填写 |
+| --- | --- |
+| `READER_PORT` | 浏览器使用的 NAS 端口；`8765` 已被占用时，可换成其他空闲端口。 |
+| `READER_UID`、`READER_GID` | 运行书库的普通 NAS 账号的数字用户 ID 和组 ID。用该账号执行 `id -u`、`id -g` 查询，示例的 `1000` 不适用于所有设备。 |
+| `READER_DATA` | 宿主机的数据目录，挂载为 `/data`。数据库、笔记、进度、封面、上传的原件和识别结果保存在这里。运行账号需要读写权限。 |
+| `READER_LIBRARY` | 宿主机的藏书目录，挂载为只读的 `/library`。运行账号需要能读取书籍，并进入目录和子目录。 |
+| `COOKIE_SECURE` | 可信局域网内使用 HTTP 时为 `0`；通过 HTTPS 入口访问时设为 `1`。 |
+
+通过 NAS 的目录权限设置为运行账号分配最小权限。应用数据目录只给需要维护书库的账号访问。第一次启动前确认 `.env` 中的两个目录确实位于预期的存储卷。
+
+### 3. 构建并启动
+
+```sh
+docker compose config --quiet
+docker compose build app
+docker compose up -d --no-build --pull never
+docker compose ps
+```
+
+`app` 提供网页和 API，`worker` 处理扫描、结构整理与文字识别。两者复用本地构建的镜像；分别执行构建和启动可以确保后台服务从本机获取镜像。首次启动时，`worker` 会等 `app` 的健康检查通过。若服务没有就绪，运行：
+
+```sh
+docker compose logs --tail=80 app worker
+```
+
+### 4. 首次登录并扫描目录
+
+1. 从同一局域网打开 NAS 的书库地址。以 `192.168.1.20` 为例，浏览器打开 `http://192.168.1.20:8765`；也可运行 `curl http://192.168.1.20:8765/api/health` 检查服务。请使用 NAS 的实际地址和 `READER_PORT`。
+2. 首次使用时，在 NAS 终端执行 `docker compose exec -T app cat /data/setup-token.txt`，或在配置的 `READER_DATA` 目录读取 `setup-token.txt`。将设置码填入网页，再设置至少 12 个字符的管理员密码。设置码只需用来创建管理员；不要把它发给其他人。
+3. 登录后打开「设置 → 文档目录」，添加 `/library` 或其子目录，例如 `/library/理财`。这是**容器内**的藏书路径，浏览时应使用它。根据需要勾选包含子目录，再点「添加并扫描」。
+4. 到「书籍导入」查看扫描和结构整理进度。扫描支持 PDF、EPUB、TXT、Markdown；也可以在网页上传书籍。从应用中移出图书不会删除原文件。
+5. 如果需要 Android 同步，在 Android 客户端的「设置」填写 NAS 书库的完整地址和端口。可信内网使用 HTTP 时，在手机端显式允许「局域网 HTTP」。
+
+### 5. 维护与排查
+
+- **打不开网页**：检查 `docker compose ps` 和 `docker compose logs --tail=80 app`，确认端口未被占用、NAS 防火墙允许所在局域网访问。修改端口后重新运行启动命令。
+- **扫描不到书籍**：确认 `READER_LIBRARY` 对应正确的 NAS 目录，应用里填的是 `/library` 或子目录。运行 `docker compose exec -T app ls -la /library` 核对容器能读到文件；若报权限错误，检查 UID、GID 和 NAS 的目录访问权限。
+- **设置码不正确**：从这次部署的 `READER_DATA` 读取设置码，避免用到另一套实例的文件。若页面显示登录而非首次设置，使用已有管理员密码。
+- **备份和升级**：备份 `READER_DATA`、`.env` 和原始藏书目录；为保证 SQLite 和文件一致，复制数据前可用 `docker compose stop` 暂停，完成后执行 `docker compose up -d --no-build --pull never`。升级前查看目标版本的发行说明、备份数据，切换到相应源码版本后重新构建、启动，继续使用原有数据目录。
+- **通过反向代理访问**：为域名配置可信 HTTPS，将请求转发到 NAS 的书库端口，并传递浏览器访问时的原始 `Host`。在 `.env` 设 `COOKIE_SECURE=1` 后执行 `docker compose up -d --no-build --pull never` 应用配置。此后用 HTTPS 入口登录。
 
 ## 本地开发
 
@@ -37,7 +98,60 @@ PYTHONPATH=backend python -m pytest backend/tests
 
 打包目标为 Linux x86_64，应用清单最低系统版本为 fnOS 1.2.1200；项目部署环境为 fnOS 1.2.1202。需先在飞牛应用中心安装并启动 Docker。
 
-仓库包含应用向导、生命周期脚本和构建工具。使用 Linux 环境、[飞牛官方打包工具](https://developer.fnnas.com/)、构建完成的网页产物，以及 Linux amd64 的 `nas-reader-local:1.2.14` 运行镜像。离线镜像归档需有同名的 `.json` 元数据，字段为 `os`、`architecture`、`image`、`image_id`、`sha256`。详见 `python tools/build_fpk.py --help`。正式包需要自己的飞牛开发者证书和匹配私钥；应用中心审核与 GitHub 发行是独立流程。
+### 1. 构建离线安装包
+
+在 Linux x86_64 的开发机安装 Docker、Node.js 22.12 或更新版本、npm、Python 3.12 或更新版本，以及[飞牛官方打包工具 fnpack](https://developer.fnnas.com/)。获取对应版本的源码后，从仓库根目录执行：
+
+```sh
+python3 tools/check_release_version.py
+npm --prefix frontend ci
+npm --prefix frontend run build
+
+version=1.2.14
+image="nas-reader-local:$version"
+archive="dist/nas-reader-runtime-$version-amd64.tar.gz"
+mkdir -p dist
+docker build --platform linux/amd64 -t "$image" .
+docker image save --output "${archive%.gz}" "$image"
+gzip -c "${archive%.gz}" > "$archive"
+
+python3 - "$image" "$archive" <<'PY'
+import hashlib
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+image, archive_path = sys.argv[1:]
+archive = Path(archive_path)
+info = json.loads(subprocess.check_output(
+    ["docker", "image", "inspect", image], text=True
+))[0]
+with archive.open("rb") as stream:
+    digest = hashlib.file_digest(stream, "sha256").hexdigest()
+metadata = {
+    "os": info["Os"],
+    "architecture": info["Architecture"],
+    "image": image,
+    "image_id": info["Id"],
+    "sha256": digest,
+}
+Path(str(archive) + ".json").write_text(json.dumps(metadata, indent=2) + "\n")
+PY
+
+python3 tools/build_fpk.py --fnpack fnpack \
+  --frontend-dist frontend/dist --image-archive "$archive" --output-dir dist
+```
+
+正式包默认签名。可以使用已配置到 `fnpack` 的证书，或在最后一条命令追加 `--key /安全目录/developer.key --cert /安全目录/developer.crt`。证书和私钥放在仓库外。只在本机验证时可追加 `--development` 构建未签名候选包；飞牛系统可能显示第三方来源提示。GitHub 发行页和飞牛应用中心审核是两条独立流程。
+
+### 2. 在飞牛应用中心安装
+
+1. 在应用中心选择「手动安装」，选择 `dist/` 生成的 `.fpk`。已有版本选择升级，避免先卸载。
+2. 安装向导填写访问端口（默认 `8765`）和至少 12 个字符的管理员密码。可填写最多两个 NAS 文档根目录的绝对路径；留空时使用应用自动创建的 `nas-reader/documents` 共享目录。升级保留原来的管理员密码。
+3. 如果要扫描现有藏书，给 `nas-reader` 应用用户授予所选目录的读取和遍历权限。若安装时未授权，先完成安装，再在飞牛应用配置中授权并填写文档根目录。
+4. 从飞牛桌面打开「NAS 书库」，用安装时设置的密码登录。通过 `.fpk` 安装不需要手工读取首次设置码。进入「设置 → 文档目录」，添加已授权的目录或子目录，再点「添加并扫描」。
+5. 安装或启动失败时，在飞牛应用中心查看错误，确认 Docker 已启动、端口空闲、目录已授权。NAS 管理员可查看 `/var/log/nas-reader/lifecycle.log` 获取安装和启动详情。
 
 ## Android 与 iOS
 

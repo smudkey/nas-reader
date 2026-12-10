@@ -6,7 +6,7 @@ NAS 书库是一款自托管的私人电子书管理与阅读工具。把 NAS �
 
 [下载 Android APK](../../releases/latest/download/nas-reader-android-1.2.14.apk) · [查看发行说明与 SHA-256](../../releases/latest) · [部署和构建](docs/install-and-build.md)
 
-![NAS 书库网页版「在读」页面，展示真实图书封面缩略图、书名和阅读状态](docs/screenshots/library.png)
+![NAS 书库网页版首页，展示最近阅读、全部图书和真实封面缩略图](docs/screenshots/library.png)
 
 ## 主要功能
 
@@ -21,11 +21,11 @@ NAS 书库是一款自托管的私人电子书管理与阅读工具。把 NAS �
 
 ## 界面预览
 
-主图和下方的封面网格截自实际运行的书库，展示真实图书缩略图。
+图书书库的主图、封面网格。
 
 ![全部图书的封面网格，展示真实图书缩略图以及搜索和分类入口](docs/screenshots/library-grid.png)
 
-下方的阅读器和手机端截图使用演示数据。
+如下是阅读器和手机端截图。
 
 ![网页版阅读器，展示分页正文、暖纸背景和排版设置](docs/screenshots/reading.png)
 
@@ -35,9 +35,38 @@ NAS 书库是一款自托管的私人电子书管理与阅读工具。把 NAS �
 
 **Android**：下载 APK 后安装。打开应用即可导入本地图书；如需连接书库，在右下角「设置」填写 NAS 书库地址。最低安装系统为 Android 6.0，建议更新 Android System WebView。同签名旧版本可直接覆盖升级。
 
-**NAS / 网页**：复制 `.env.example` 为 `.env`，填写 NAS 上的文档与数据路径，再运行 `docker compose up -d --build`。打开书库端口（默认 `8765`）完成首次设置。飞牛应用中心安装包可以从仓库中的打包源文件自行构建；本发行仅提供 APK 下载。
+**iOS**：仓库仅提供 iOS 工程。由于没有 macOS 环境，无法构建 Apple 客户端。
 
-**iOS**：仓库提供 iOS 工程。使用 macOS、Xcode 和自己的 Apple 开发团队构建并签名，步骤见[手机客户端说明](mobile/README.md)。
+### NAS / 网页部署
+
+1. **准备 Docker。** 在飞牛应用中心安装并启动 Docker；其他 NAS 或 Linux 主机需要 Docker Engine 和 Compose 插件。登录 NAS 终端后，运行 `docker version` 和 `docker compose version`，确认当前账号可以调用 Docker。
+2. **下载源码并创建配置。** 在 NAS 上选择存放项目的目录，执行：
+
+   ```sh
+   git clone --branch v1.2.14 https://github.com/smudkey/nas-reader.git
+   cd nas-reader
+   cp .env.example .env
+   ```
+
+3. **填写 NAS 路径和权限。** 编辑 `.env`：将 `READER_LIBRARY` 换成原始藏书目录的绝对路径，将 `READER_DATA` 换成单独的应用数据目录。两个目录先在 NAS 上创建或确认存在。用 `id -u` 和 `id -g` 查询提供目录权限的普通 NAS 账号的数字 ID，填入 `READER_UID` 和 `READER_GID`。该账号需要能读取藏书、进入其子目录，并写入应用数据目录。默认端口为 `8765`，如有冲突可修改 `READER_PORT`。
+4. **构建并启动服务。** 首次构建需要 NAS 能下载基础镜像和依赖。先构建网页服务使用的镜像，后台扫描与识别服务会复用它。
+
+   ```sh
+   docker compose config --quiet
+   docker compose build app
+   docker compose up -d --no-build --pull never
+   docker compose ps
+   ```
+
+5. **完成首次设置。** 在同一局域网的浏览器打开 `http://<NAS 地址>:8765`，替换为实际地址和端口。用下方命令读取首次设置码，在页面填入设置码并创建至少 12 个字符的管理员密码。已经初始化过的书库可直接登录。
+
+   ```sh
+   docker compose exec -T app cat /data/setup-token.txt
+   ```
+
+6. **扫描文档并开始阅读。** 登录后进入「设置 → 文档目录」，添加容器内的 `/library` 或其中的子目录，点「添加并扫描」。在「书籍导入」查看进度，完成后在「我的书库」打开图书。Compose 以只读方式挂载原始文档；上传的书籍、笔记和阅读记录写入 `READER_DATA`。
+
+**飞牛应用中心安装**：如果希望通过飞牛桌面图标打开，可以用仓库提供的打包源文件和官方 `fnpack` 工具自行构建 `.fpk`，再到应用中心手动安装。GitHub 发行页提供 Android APK 下载。飞牛打包、目录授权、升级和故障排查见[完整部署与构建指南](docs/install-and-build.md)。
 
 ## 仓库结构
 
