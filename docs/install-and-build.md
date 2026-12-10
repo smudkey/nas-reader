@@ -98,7 +98,7 @@ PYTHONPATH=backend python -m pytest backend/tests
 
 打包目标为 Linux x86_64，应用清单最低系统版本为 fnOS 1.2.1200；项目部署环境为 fnOS 1.2.1202。需先在飞牛应用中心安装并启动 Docker。
 
-飞牛注册包名为 `dk-nas-reader`，应用名称为「NAS 书库」。新包使用独立的飞牛应用身份；原先安装过 `nas-reader` 的用户请先阅读[旧书库迁移步骤](fnos-migration.md)。构建新包请使用包含 `appname=dk-nas-reader` 的源码（如当前主分支）；此前归档的 1.2.14 源码仍使用原包名。
+飞牛注册包名为 `dk-nas-reader`，应用名称为「NAS 书库」。构建飞牛安装包请使用当前主分支中包含 `appname=dk-nas-reader` 的源码。
 
 ### 1. 构建离线安装包
 
@@ -149,8 +149,8 @@ python3 tools/build_fpk.py --fnpack fnpack \
 
 ### 2. 在飞牛应用中心安装
 
-1. 在应用中心选择「手动安装」，选取生成的 `dk-nas-reader-<版本>-fnos-offline.fpk`。已有同包名版本可直接升级；旧包名 `nas-reader` 需要按迁移指南处理。
-2. 安装向导填写访问端口（默认 `8765`）和至少 12 个字符的管理员密码。可填写最多两个 NAS 文档根目录的绝对路径；留空时使用应用自动创建的 `dk-nas-reader/documents` 共享目录。同包名升级保留原来的管理员密码。
+1. 在应用中心选择「手动安装」，选取生成的 `dk-nas-reader-<版本>-fnos-offline.fpk`。
+2. 安装向导填写访问端口（默认 `8765`）和至少 12 个字符的管理员密码。可填写最多两个 NAS 文档根目录的绝对路径；留空时使用应用自动创建的 `dk-nas-reader/documents` 共享目录。
 3. 如果要扫描现有藏书，给 `dk-nas-reader` 应用用户授予所选目录的读取和遍历权限。若安装时未授权，先完成安装，再在飞牛应用配置中授权并填写文档根目录。
 4. 从飞牛桌面打开「NAS 书库」，用安装时设置的密码登录。通过 `.fpk` 安装不需要手工读取首次设置码。进入「设置 → 文档目录」，添加已授权的目录或子目录，再点「添加并扫描」。
 5. 安装或启动失败时，在飞牛应用中心查看错误，确认 Docker 已启动、端口空闲、目录已授权。NAS 管理员可查看 `/var/log/dk-nas-reader/lifecycle.log` 获取安装和启动详情。
