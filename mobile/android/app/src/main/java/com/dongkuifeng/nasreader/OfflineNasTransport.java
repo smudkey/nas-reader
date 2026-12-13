@@ -24,7 +24,7 @@ final class OfflineNasTransport {
     private static final Pattern BOOK_COVER = Pattern.compile("/api/mobile/cover/" + ID);
     private static final Pattern SHELF_ORDER = Pattern.compile("/api/shelves/" + ID + "/books/order");
     private static final Pattern BOOK_METADATA = Pattern.compile("/api/books/" + ID);
-    private static final Pattern SHELF_ADD = Pattern.compile("/api/shelves/" + ID + "/books");
+    private static final Pattern SHELF_MEMBERSHIP = Pattern.compile("/api/shelves/" + ID + "/books(?:/remove)?");
     private static final Pattern SESSION = Pattern.compile("(?:^|;\\s*)(reader_session=[A-Za-z0-9_-]{43})(?=;|$)");
     private static final Pattern FILE = Pattern.compile("[0-9a-f]{64}_" + ID + "_" + ID + "_[0-9a-f]{32}\\.(?:pdf|epub)");
     private static final long FILE_LIMIT = 300L * 1024 * 1024;
@@ -82,7 +82,7 @@ final class OfflineNasTransport {
         boolean editBook = path != null && BOOK_METADATA.matcher(path).matches() && body != null;
         boolean cover = path != null && BOOK_COVER.matcher(path).matches();
         boolean sync = (cover || "/api/mobile/wishlist".equals(path) || "/api/mobile/sync".equals(path) || "/api/mobile/import".equals(path) || "/api/mobile/pdf-text".equals(path) ||
-            "/api/shelves".equals(path) || path != null && SHELF_ADD.matcher(path).matches()) && body != null;
+            "/api/shelves".equals(path) || path != null && SHELF_MEMBERSHIP.matcher(path).matches()) && body != null;
         if (!sync && !reorder && !editBook && (path == null || !GET.matcher(path).matches() || body != null))
             throw new OfflineError("不支持此书库操作。", 400);
         HttpURLConnection conn = open(path);

@@ -5,15 +5,24 @@
  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
  <meta name="theme-color" content="#f6f7fa"/>
  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'"/>
- <title>阅读器设置 · NAS 书库</title>
+ <title>设置 · NAS 书库</title>
  <link rel="stylesheet" href="./src/style.css"/>
 </head>
 <body>
+ <header class="settings-app-header"><a href="/index.html#library"><span data-settings-mark="library"></span>NAS 书库</a></header>
  <main class="settings-shell">
-  <header class="settings-heading"><h1>阅读器设置</h1><p>管理这台设备的书库和 NAS 连接。</p></header>
+  <header class="settings-heading" id="settings-heading"><h1 tabindex="-1">设置</h1><p>管理书库视图、导入和 NAS 连接。</p></header>
+  <nav class="settings-category-list" aria-label="设置分类">
+   <a href="#appearance" data-settings-link="appearance"><span data-settings-mark="appearance"></span><span><strong>阅读与显示</strong><small>默认视图、书库模式、排版入口</small></span><i aria-hidden="true"></i></a>
+   <a href="#catalog" data-settings-link="catalog"><span data-settings-mark="catalog"></span><span><strong>目录与导入</strong><small>手机文件、NAS 目录及任务</small></span><i aria-hidden="true"></i></a>
+   <a href="#connection" data-settings-link="connection"><span data-settings-mark="connection"></span><span><strong>NAS 连接与同步</strong><small>连接地址、登录、离线同步规则</small></span><i aria-hidden="true"></i></a>
+   <a href="#backup" data-settings-link="backup"><span data-settings-mark="backup"></span><span><strong>备份与恢复</strong><small>前往 NAS 管理 JSON 备份</small></span><i aria-hidden="true"></i></a>
+   <a href="#about" data-settings-link="about"><span data-settings-mark="about"></span><span><strong>账户与关于</strong><small>账户状态、版本、作者</small></span><i aria-hidden="true"></i></a>
+  </nav>
+  <a id="settings-back" class="settings-back" href="#settings" hidden><i aria-hidden="true"></i>设置</a>
 
-  <section class="settings-group" aria-labelledby="preferences-title">
-   <h2 id="preferences-title">书库偏好</h2>
+  <section class="settings-detail" data-settings-panel="appearance" aria-labelledby="preferences-title" hidden>
+   <header class="settings-detail-heading"><span data-settings-mark="appearance"></span><div><h2 id="preferences-title" tabindex="-1">阅读与显示</h2><p>调整本机的书库视图和浏览模式。</p></div></header>
    <div class="settings-sheet">
     <fieldset id="library-view" aria-describedby="view-hint">
      <legend>书库显示</legend>
@@ -29,11 +38,16 @@
      <label class="settings-mode-row"><input name="mode" type="radio" value="nas" aria-labelledby="nas-mode-name" aria-describedby="nas-mode-hint"/><span><strong id="nas-mode-name">NAS 模式</strong><small id="nas-mode-hint">同时浏览 NAS 书目，连不上时回到本地书库。</small></span></label>
     </fieldset>
    </div>
+   <section class="settings-sheet settings-task" aria-labelledby="reader-style-title">
+    <div><h3 id="reader-style-title">排版与背景</h3><p class="settings-help">打开任意一本书，从阅读器的齿轮入口调整字号、背景和翻页方式。</p></div>
+    <a class="secondary settings-import-link" href="/index.html#library">打开书库</a>
+   </section>
   </section>
 
-  <section class="settings-group" aria-labelledby="server-title">
-   <div class="settings-group-heading"><h2 id="server-title">NAS 连接</h2><span id="nas-status" data-state="local" role="status">未连接</span></div>
+  <section class="settings-detail" data-settings-panel="connection" aria-labelledby="server-title" hidden>
+   <header class="settings-detail-heading"><span data-settings-mark="connection"></span><div><h2 id="server-title" tabindex="-1">NAS 连接与同步</h2><p>可先离线使用；登录后在联网时同步阅读记录。</p></div></header>
    <div class="settings-sheet">
+    <div class="settings-group-heading"><h3>连接设置</h3><span id="nas-status" data-state="local" role="status">未连接</span></div>
     <form id="connect-form">
      <label for="address" class="settings-label">NAS 书库地址</label>
      <input id="address" type="text" inputmode="url" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="255" placeholder="https://nas.example.com:8765" aria-describedby="address-hint" required/>
@@ -57,8 +71,8 @@
    </div>
   </section>
 
-  <section class="settings-group" aria-labelledby="tasks-title">
-   <h2 id="tasks-title">书籍导入</h2>
+  <section class="settings-detail" data-settings-panel="catalog" aria-labelledby="tasks-title" hidden>
+   <header class="settings-detail-heading"><span data-settings-mark="catalog"></span><div><h2 id="tasks-title" tabindex="-1">目录与导入</h2><p>导入手机文件，或查看 NAS 导入与扫描任务。</p></div></header>
    <div class="settings-sheet settings-task">
     <div><h3>导入到本机</h3><p class="settings-help">添加手机上的 PDF、EPUB 或文本文件，无需连接 NAS。</p></div>
     <a class="secondary settings-import-link" href="/index.html#import">导入文件</a>
@@ -67,11 +81,28 @@
     <div><h3>导入到 NAS</h3><p class="settings-help">上传书籍、扫描 NAS 目录，并查看结构整理与识别进度。</p><p id="nas-tasks-status" class="settings-help" role="status"></p></div>
     <button id="nas-tasks" class="secondary" type="button" disabled>打开 NAS 导入</button>
    </div>
+   <a class="settings-inline-link" href="#connection">打开 NAS 连接设置</a>
   </section>
 
-  <section class="settings-group" aria-labelledby="about-title">
-   <h2 id="about-title">关于</h2>
-   <dl class="settings-sheet settings-about"><div><dt>应用</dt><dd>NAS 书库</dd></div><div><dt>手机版本</dt><dd id="app-version">—</dd></div><div><dt>作者</dt><dd>Dong Kuifeng</dd></div></dl>
+  <section class="settings-detail" data-settings-panel="backup" aria-labelledby="backup-title" hidden>
+   <header class="settings-detail-heading"><span data-settings-mark="backup"></span><div><h2 id="backup-title" tabindex="-1">备份与恢复</h2><p>在 NAS 网页设置里下载或恢复书库数据。</p></div></header>
+   <div class="settings-sheet">
+    <h3>NAS 书库备份</h3>
+    <p class="settings-help">完整 JSON 保存 NAS 上的书库资料和已同步记录，不包含原书、密码或尚未同步的手机数据。</p>
+    <button id="nas-backup" class="primary settings-backup-action" type="button" disabled>在浏览器打开 NAS 备份</button>
+    <p class="settings-feedback" id="nas-backup-status" role="status">请先配置 NAS 地址。</p>
+    <p class="settings-help">系统浏览器可能需要重新登录。恢复前，请先确认手里的 JSON 文件与目标书库对应。</p>
+    <a class="settings-inline-link" href="#connection">打开 NAS 连接设置</a>
+   </div>
+  </section>
+
+  <section class="settings-detail" data-settings-panel="about" aria-labelledby="about-title" hidden>
+   <header class="settings-detail-heading"><span data-settings-mark="about"></span><div><h2 id="about-title" tabindex="-1">账户与关于</h2><p>查看 NAS 登录入口和本机应用信息。</p></div></header>
+   <div class="settings-sheet settings-task">
+    <div><h3>NAS 账户</h3><p class="settings-help">本地模式无需账户。NAS 登录状态可在连接设置中查看。</p></div>
+    <a class="secondary settings-import-link" href="#connection">连接设置</a>
+   </div>
+   <dl class="settings-sheet settings-about"><div><dt>应用</dt><dd>NAS 书库</dd></div><div><dt>手机版本</dt><dd id="app-version">—</dd></div><div><dt>开发作者</dt><dd>Dong Kuifeng</dd></div></dl>
   </section>
  </main>
  <div id="settings-navigation"></div>

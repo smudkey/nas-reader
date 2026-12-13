@@ -265,7 +265,7 @@ def test_manual_cover_survives_export_and_restore(library, tmp_path):
     book = upload(library, "edited.txt", b"This book has a manual cover")
     path = f"/api/books/{book['id']}/cover"
     library.post(path, json={"action": "upload", "image": base64.b64encode(image("red")).decode()}).raise_for_status()
-    exported = library.get("/api/backup").raise_for_status().json()
+    exported = library.get("/api/backup/download").raise_for_status().json()
     with TestClient(create_app(tmp_path / "restored", [], False), headers={"X-Requested-With": "NASReader"}) as other:
         code = (other.app.state.store.root / "setup-token.txt").read_text().strip()
         other.post("/api/auth/setup", json={"token": code, "password": "secure-cover-password"}).raise_for_status()
@@ -284,7 +284,7 @@ def test_automatic_cover_survives_upgrade_and_backup_without_original(library, t
     Path(book["versions"][0]["path"]).unlink()
     Store(store.root)
     assert library.get(cover).raise_for_status().content == original.content
-    snapshot = library.get("/api/backup").raise_for_status().json()
+    snapshot = library.get("/api/backup/download").raise_for_status().json()
     assert len(snapshot["tables"]["automatic_covers"]) == 1
     with TestClient(create_app(tmp_path / "restored-auto", [], False), headers={"X-Requested-With": "NASReader"}) as other:
         token = (other.app.state.store.root / "setup-token.txt").read_text().strip()

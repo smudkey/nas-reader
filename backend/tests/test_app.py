@@ -19,6 +19,28 @@ def upload(client,name='示例.txt',text='第一章 开始\n\n这是一本用于
     assert r.status_code==200,r.text
     return r.json()
 
+def test_removing_shelf_members_keeps_library_reading_data_and_other_shelves(client):
+    first=upload(client)
+    second=upload(client,'第二本.txt','不同的文件内容')
+    bid,other=first['id'],second['id']
+    version=first['versions'][0]['id']
+    note=client.post('/api/notes',json={'book_id':bid,'version_id':version,'kind':'annotation','note':'保留这条笔记'}).raise_for_status().json()
+    client.put('/api/progress/'+version,json={'section':0,'fraction':.5}).raise_for_status()
+    shelf=client.post('/api/shelves',json={'name':'第一书单','book_ids':[bid,'missing-from-backup',other]}).raise_for_status().json()
+    other_shelf=client.post('/api/shelves',json={'name':'第二书单','book_ids':[bid]}).raise_for_status().json()
+    endpoint=f"/api/shelves/{shelf['id']}/books/remove"
+    rejects=client.post(endpoint,json={'book_ids':[]})
+    assert rejects.status_code==400
+    for _ in range(2):
+        edited=client.post(endpoint,json={'book_ids':[bid,'missing-from-backup']}).raise_for_status().json()
+        assert edited['book_ids']==[other]
+    saved={row['id']:row for row in client.get('/api/shelves').json()}
+    assert saved[other_shelf['id']]['book_ids']==[bid]
+    assert client.get('/api/books').json()['counts']['books']==2
+    assert client.get('/api/versions/'+version+'/file').is_success
+    assert client.get('/api/progress/'+version).json()['fraction']==.5
+    assert client.get(f'/api/notes?book_id={bid}').json()[0]['id']==note['id']
+
 def test_real_import_duplicates_archives_and_notes(client):
     b=upload(client)
     upload(client,'副本.txt')

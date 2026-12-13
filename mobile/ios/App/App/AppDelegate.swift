@@ -202,9 +202,9 @@ final class NasReaderPlugin: CAPPlugin, CAPBridgedPlugin {
         let path = call.getString("path") ?? ""
         let isShelfOrder = path.range(of: #"\A/api/shelves/[0-9a-f]{32}/books/order\z"#, options: .regularExpression) != nil
         let isBookMetadata = path.range(of: #"\A/api/books/[0-9a-f]{32}\z"#, options: .regularExpression) != nil
-        let isShelfAdd = path.range(of: #"\A/api/shelves/[0-9a-f]{32}/books\z"#, options: .regularExpression) != nil
+        let isShelfMembership = path.range(of: #"\A/api/shelves/[0-9a-f]{32}/books(?:/remove)?\z"#, options: .regularExpression) != nil
         let isBookCover = path.range(of: #"\A/api/mobile/cover/[0-9a-f]{32}\z"#, options: .regularExpression) != nil
-        if isShelfOrder || isBookMetadata || isShelfAdd || isBookCover || ["/api/mobile/wishlist", "/api/mobile/sync", "/api/mobile/import", "/api/mobile/pdf-text", "/api/shelves"].contains(path), let body = call.getObject("body"),
+        if isShelfOrder || isBookMetadata || isShelfMembership || isBookCover || ["/api/mobile/wishlist", "/api/mobile/sync", "/api/mobile/import", "/api/mobile/pdf-text", "/api/shelves"].contains(path), let body = call.getObject("body"),
            let data = try? JSONSerialization.data(withJSONObject: body), data.count <= 400_000 {
             runOffline(call, path: path, body: data, method: isBookMetadata ? "PATCH" : isShelfOrder ? "PUT" : "POST")
             return

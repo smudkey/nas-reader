@@ -9,8 +9,9 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 from .storage import Store,uid,now,unpack
 from .library import import_file,SUPPORTED,version_file,check_indexed_source,VersionFileError
-from .covers import add_cover_routes,cover_metadata,backup_manual_covers,backup_automatic_covers
+from .covers import add_cover_routes,cover_metadata
 from . import backup as library_backup
+from . import backup_export
 from .ingest import enqueue
 from .catalog_metadata import EDITABLE_BOOK_FIELDS,manual_metadata
 from .wishlist import add_wishlist_routes,reconcile_wishlist
@@ -19,11 +20,12 @@ from .worker import loop
 
 class ReaderGZipMiddleware(GZipMiddleware):
     async def __call__(self,scope,receive,send):
-        # Source downloads (especially PDF byte ranges) retain their original
-        # representation; compress indexed JSON and frontend assets instead.
+        # Source downloads retain their original representation, and backup
+        # attachments retain their content length for browser download progress.
         path=scope.get('path','')
         if scope['type']=='http' and (path.startswith('/api/versions/') and path.endswith('/file')
-                                      or path.startswith('/api/books/') and path.endswith('/cover')):
+                                      or path.startswith('/api/books/') and path.endswith('/cover')
+                                      or path=='/api/backup/download'):
             await self.app(scope,receive,send)
         else:await super().__call__(scope,receive,send)
 
@@ -59,6 +61,7 @@ def create_app(data_dir=None,library_roots=None,start_worker=True):
     app=FastAPI(title='NAS 书库',lifespan=lifespan,docs_url=None,redoc_url=None)
     app.add_middleware(ReaderGZipMiddleware,minimum_size=1000,compresslevel=4)
     app.state.store=store;app.state.roots=roots
+    backup_progress=backup_export.DownloadProgress()
     from .mobile_sync import routes as mobile_routes
     app.include_router(mobile_routes(store, roots))
     add_cover_routes(app,store,roots)
@@ -118,6 +121,7 @@ def create_app(data_dir=None,library_roots=None,start_worker=True):
                 token=request.cookies.get('reader_session','')
                 session=store.one('SELECT * FROM sessions WHERE token=? AND expires>?',(hashlib.sha256(token.encode()).hexdigest(),time.time())) if token else None
                 if not session:return JSONResponse({'detail':'请先登录'},401)
+                request.state.session_hash=session['token']
         response=await call_next(request)
         response.headers['X-Content-Type-Options']='nosniff'
         response.headers['Referrer-Policy']='same-origin'
@@ -446,6 +450,23 @@ def create_app(data_dir=None,library_roots=None,start_worker=True):
         with store.db() as d:
             d.execute('BEGIN IMMEDIATE');append_shelf_in_db(d,sid,ids)
         return store.one('SELECT * FROM shelves WHERE id=?',(sid,))
+    @app.post('/api/shelves/{sid}/books/remove')
+    def remove_shelf_books(sid:str,body:dict):
+        ids=body.get('book_ids')
+        if not isinstance(ids,list) or not 1<=len(ids)<=500 or any(not isinstance(i,str) or not i for i in ids):
+            raise HTTPException(400,'请选择 1 至 500 本图书')
+        selected=set(ids)
+        with store.db() as d:
+            d.execute('BEGIN IMMEDIATE')
+            shelf=d.execute('SELECT * FROM shelves WHERE id=?',(sid,)).fetchone()
+            if not shelf:raise HTTPException(404,'书单已不存在，请刷新后重试')
+            try:current=json.loads(shelf['book_ids'])
+            except (TypeError,ValueError):raise HTTPException(409,'书单记录格式异常，请检查备份')
+            if not isinstance(current,list) or any(not isinstance(i,str) for i in current):
+                raise HTTPException(409,'书单记录格式异常，请检查备份')
+            remaining=[bid for bid in current if bid not in selected]
+            if remaining!=current:d.execute('UPDATE shelves SET book_ids=? WHERE id=?',(json.dumps(remaining),sid))
+            return {**dict(shelf),'book_ids':remaining}
     @app.delete('/api/shelves/{sid}')
     def remove_shelf(sid:str):store.run('DELETE FROM shelves WHERE id=?',(sid,));return {'ok':True}
     @app.get('/api/jobs')
@@ -555,20 +576,25 @@ def create_app(data_dir=None,library_roots=None,start_worker=True):
     @app.delete('/api/directories/{did}')
     def delete_directory(did:str):store.run('DELETE FROM directories WHERE id=?',(did,));return {'ok':True,'detail':'已移除扫描目录，原文件、图书记录与笔记均保留'}
     @app.get('/api/backup')
-    def backup():
-        with store.db() as d:
-            d.execute('BEGIN')
-            tables={t:[dict(r) for r in d.execute('SELECT * FROM '+t)] for t in library_backup.TABLES}
-            tables['manual_covers']=backup_manual_covers(d)
-            tables['automatic_covers']=backup_automatic_covers(d)
-            return {'schema':1,'created':now(),'tables':tables}
+    def backup():return backup_export.snapshot(store)
+    @app.get('/api/backup/download')
+    def download_backup(request:Request,attempt:str|None=Query(None,pattern='^[a-f0-9]{32}$')):
+        progress=backup_progress.begin(request.state.session_hash,attempt) if attempt else None
+        return backup_export.download(store,progress)
+    @app.get('/api/backup/download/status')
+    def download_backup_status(request:Request,attempt:str=Query(pattern='^[a-f0-9]{32}$')):
+        return backup_progress.status(request.state.session_hash,attempt)
     @app.post('/api/restore')
     def restore(body:dict):
         if body.get('schema')!=1 or not isinstance(body.get('tables'),dict):raise HTTPException(400,'不支持此备份格式')
+        def source_available(version):
+            try:check_indexed_source(store,version,roots)
+            except VersionFileError:return False
+            return True
         try:
             with store.db() as d:
                 d.execute('BEGIN IMMEDIATE')
-                result=library_backup.restore(d,body['tables'])
+                result=library_backup.restore(d,body['tables'],source_available=source_available)
         except library_backup.IdentityConflict as error:raise HTTPException(409,str(error))
         except (ValueError,TypeError,sqlite3.Error):raise HTTPException(400,'备份内容不完整，未导入；请检查文件')
         return {'ok':True,**result,'detail':'已合并恢复，相同原文件已复用；原书文件需保持在授权目录'}

@@ -112,3 +112,32 @@ def test_archive_manifest_is_not_a_book_identity(library):
               ("fixture-zip", "a"*64, "/library/books.zip"))
     assert http.post("/api/restore", json=snapshot(http)).raise_for_status().json()["matched_books"] == 0
     assert http.get("/api/books").json()["counts"]["archives"] == 1
+
+
+def test_restore_rebinds_existing_shelves_and_keeps_unavailable_members_in_order(library):
+    http, store = library
+    bid, _, _, backup = same_file_from_another_library(http)
+    existing = http.post("/api/upload", files={"file": ("Same title.txt", b"Another edition, not a match.")}).raise_for_status().json()
+    existing_id = existing["id"]
+    store.run("INSERT INTO shelves VALUES(?,?,?)",
+              ("shelf-from-backup", "Current shelf name", f'["{existing_id}","old-book","unresolved","{bid}"]'))
+    store.run("INSERT INTO shelves VALUES(?,?,?)", ("another-shelf", "Another shelf", '["old-book"]'))
+    missing = {**backup["tables"]["books"][0], "id": "missing-book", "title": "Missing book"}
+    backup["tables"]["books"].append(missing)
+    missing_file = b"Same original file after being restored to a new directory."
+    backup["tables"]["versions"].append({**backup["tables"]["versions"][0], "id": "missing-version",
+                                         "book_id": missing["id"], "hash": hashlib.sha256(missing_file).hexdigest(),
+                                         "path": "/old-mount/missing.txt"})
+    backup["tables"]["shelves"][0]["book_ids"] = '["old-book","missing-book"]'
+    for _ in range(2):
+        http.post("/api/restore", json=backup).raise_for_status()
+    shelves = {row["id"]: row for row in http.get("/api/shelves").json()}
+    assert shelves["shelf-from-backup"]["name"] == "Current shelf name"
+    assert shelves["shelf-from-backup"]["book_ids"] == [existing_id, bid, "unresolved", "missing-book"]
+    assert shelves["another-shelf"]["book_ids"] == [bid]
+    missing_record = next(row for row in http.get("/api/books").json()["books"] if row["id"] == "missing-book")
+    assert missing_record["versions"][0]["available"] is False
+    recovered = http.post("/api/upload", files={"file": ("Moved file.txt", missing_file)}).raise_for_status().json()
+    assert recovered["id"] == "missing-book"
+    assert recovered["versions"][0]["available"] is True
+    assert next(row for row in http.get("/api/shelves").json() if row["id"] == "shelf-from-backup")["book_ids"][-1] == "missing-book"

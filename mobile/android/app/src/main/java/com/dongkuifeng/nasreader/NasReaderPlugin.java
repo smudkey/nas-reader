@@ -1,7 +1,9 @@
 package com.dongkuifeng.nasreader;
 
+import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
+import android.net.Uri;
 import android.webkit.CookieManager;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -175,6 +177,24 @@ public final class NasReaderPlugin extends Plugin {
     @PluginMethod public void connect(PluginCall call) {
         if (!Boolean.TRUE.equals(call.getBoolean("tasks", false))) { call.reject("请在手机设置中登录 NAS。"); return; }
         openReader(call, call.getString("origin"), Boolean.TRUE.equals(call.getBoolean("allowHttp", false)), "/#/settings/tasks");
+    }
+
+    @PluginMethod public void openBackupPage(PluginCall call) {
+        String saved = getContext().getSharedPreferences("nas-reader", Context.MODE_PRIVATE).getString("origin", "");
+        if (saved.isEmpty()) { call.reject("请先配置 NAS 地址。"); return; }
+        final URI origin;
+        try { origin = NasOrigin.parse(saved, saved.startsWith("http://")); }
+        catch (IllegalArgumentException e) { call.reject(e.getMessage()); return; }
+        getActivity().runOnUiThread(() -> {
+            try {
+                Intent browser = new Intent(Intent.ACTION_VIEW, Uri.parse(origin + "/#/settings/backup"));
+                browser.addCategory(Intent.CATEGORY_BROWSABLE);
+                getActivity().startActivity(browser);
+                call.resolve();
+            } catch (ActivityNotFoundException e) {
+                call.reject("没有可用的浏览器，请手动打开 NAS 书库。");
+            }
+        });
     }
 
     private void remember(URI origin) {

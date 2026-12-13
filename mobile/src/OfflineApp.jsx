@@ -9,7 +9,7 @@ import {matchesCatalog} from '@reader/catalogFacets.ts';
 import WishlistPanel from '@reader/WishlistPanel.tsx';
 import NavGlyph from '@reader/NavGlyph.tsx';
 import {reconcileLocalWishes,wishlistAccess} from './mobile-wishlist.mjs';
-import {addNasShelfBooks,androidReadingSpeech,androidVoiceProfiles,cachedBooks,catalog,createNasShelf,dirtyPdfText,downloadBook,offlineActive,openOnlineBook,profile,queueLocalShelfBook,readerTransport,readingAwake,readingChrome,removeBook,resolveProgress,saveBookMetadata,saveNasShelfOrder,startLocalReading,syncAfterReading,syncOffline,originalUrl} from './offline-client.mjs';
+import {addNasShelfBooks,androidReadingSpeech,androidVoiceProfiles,cachedBooks,catalog,createNasShelf,dirtyPdfText,downloadBook,offlineActive,openOnlineBook,profile,queueLocalShelfBook,refreshNasShelves,removeNasShelfBooks,readerTransport,readingAwake,readingChrome,removeBook,resolveProgress,saveBookMetadata,saveNasShelfOrder,startLocalReading,syncAfterReading,syncOffline,originalUrl} from './offline-client.mjs';
 import {downloadedFor,hasChanges,preferredCopy,sourceVersion} from './offline-state.mjs';
 import {getOriginal} from './offline-db.mjs';
 import {collection,modePreference} from './local-collection.mjs';
@@ -198,6 +198,17 @@ function OfflineApp(){
    else heading.current?.focus({preventScroll:true});
   }
  },[key,loaded,section,selectedShelf]);
+ useEffect(()=>{
+  if(key||section!=='shelves'||!config||!online||!offlineActive())return;
+  let live=true;
+  void refreshNasShelves().then(snapshot=>{
+   if(live&&snapshot.origin===config){
+    setData(current=>({...current,nasShelves:snapshot}));
+    setNasReachable(true);
+   }
+  }).catch(error=>{if(live&&reachableFailure(error))setNasReachable(false);});
+  return()=>{live=false;};
+ },[key,section,selectedShelf,config,online]);
  useEffect(()=>{if(!toast)return;const timer=setTimeout(()=>setToast(''),3500);return()=>clearTimeout(timer);},[toast]);
  useEffect(()=>{if(!syncToast)return;const timer=setTimeout(()=>setSyncToast(null),3000);return()=>clearTimeout(timer);},[syncToast]);
  const action=async(name,task)=>{
@@ -322,7 +333,7 @@ function OfflineApp(){
   onChange={event=>{const files=[...event.target.files],target=fileTarget.current;fileTarget.current=null;event.target.value='';if(files.length)void importFiles(files,target);}}/>;
  if(importRoute)return <main className="offline-shelf offline-progress-page">
   {importInput}
-  <header className="offline-header"><a className="offline-shelf-back" href="/settings.html" aria-label="返回设置"><ChevronLeft size={24} aria-hidden="true"/></a>
+  <header className="offline-header"><a className="offline-shelf-back" href="/settings.html#catalog" aria-label="返回目录与导入"><ChevronLeft size={24} aria-hidden="true"/></a>
    <div className="offline-heading"><h1>书籍导入</h1></div></header>
   <section className="offline-progress-intro" aria-labelledby="local-import-title">
    <h2 id="local-import-title">导入到本机</h2><p>可一次选择多份 PDF、EPUB、TXT 或 Markdown 文件。</p>
@@ -392,9 +403,10 @@ function OfflineApp(){
   {detail&&<BookDetails {...detail} ocrActive={!!detail.copy&&ocrWorking===detail.copy.key} editScope={editScope} onSave={saveDetail} onClose={()=>setDetail(null)}
    onFacet={browseFacet}
    downloading={busy===detail.book.id}
-   onDownload={detail.source&&detail.version&&online&&nasReachable!==false&&!busy?
+   onDownload={detail.source&&detail.version?.available&&online&&nasReachable!==false&&!busy?
     ()=>downloadToPhone(detail.book,detail.version,detail.source):undefined}
-   onRead={detail.copy||detail.version&&detail.source&&detail.online?()=>readVersion(detail.book,detail.version,detail.copy,detail.source):undefined}/>}
+   onRead={detail.copy||detail.version?.available&&detail.source&&online&&nasReachable!==false?
+    ()=>readVersion(detail.book,detail.version,detail.copy,detail.source):undefined}/>}
   {context&&<BookActions entry={context} onClose={()=>setContext(null)} onRemove={()=>{
    if(!window.confirm(context.local?'移除 App 内的这本书及其本机记录？手机原文件和 NAS 上的书仍保留。':'移除这本书的本机副本？NAS 原书不会删除。'))return;
    setContext(null);void action('remove',()=>removeBook(context));
@@ -423,6 +435,10 @@ function OfflineApp(){
   {shelf&&<ShelfDetail key={shelf.id} shelf={shelf} snapshot={snapshot} books={books} busy={busy} online={online&&nasReachable!==false}
    onAdd={(source,shelf)=>setShelfEditor({source,shelf})}
    onRead={readVersion} onMove={moveShelf}
+   onRemove={(source,shelf,ids)=>action('shelf-remove',async()=>{
+    await removeNasShelfBooks(source,shelf,ids);
+    notify(ids.length===1?'已从此书单移出':'已从此书单移出 '+ids.length+' 项');
+   })}
    onDetails={(book,version,copy,source,online)=>setDetail({book,version:copy?.version??version,copy,source,online})}
    onDownload={downloadToPhone}/>}
   {section==='notes'&&<Notes books={books} readingKey={readingKey} hash={route} loading={!loaded}/>}

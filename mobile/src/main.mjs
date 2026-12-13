@@ -9,6 +9,23 @@ const http=document.querySelector('#allow-http'),options=document.querySelector(
 const password=document.querySelector('#nas-password');
 const badge=document.querySelector('#nas-status'),buttons=[...form.querySelectorAll('button')];
 document.querySelector('#app-version').textContent=version;
+const categories=document.querySelector('.settings-category-list'),header=document.querySelector('#settings-heading');
+const back=document.querySelector('#settings-back'),panels=[...document.querySelectorAll('[data-settings-panel]')];
+let lastPanel=null;
+function showPanel(initial=false){
+ const current=panels.find(panel=>panel.dataset.settingsPanel===location.hash.slice(1));
+ categories.hidden=header.hidden=!!current;
+ back.hidden=!current;
+ for(const panel of panels)panel.hidden=panel!==current;
+ if(!initial){
+  window.scrollTo(0,0);
+  const focus=current?.querySelector('h2')??(lastPanel?categories.querySelector('[data-settings-link="'+lastPanel.dataset.settingsPanel+'"]'):header.querySelector('h1'));
+  focus?.focus({preventScroll:true});
+ }
+ lastPanel=current;
+}
+window.addEventListener('hashchange',()=>showPanel());
+showPanel(true);
 const modes=document.querySelector('#reader-mode');
 const view=document.querySelector('#library-view');
 const restoreChoices=()=>{
@@ -18,14 +35,24 @@ const restoreChoices=()=>{
 restoreChoices();window.addEventListener('pageshow',restoreChoices);
 view.addEventListener('change',event=>{if(event.target.checked)saveLibraryView(event.target.value);});
 const taskButton=document.querySelector('#nas-tasks'),taskStatus=document.querySelector('#nas-tasks-status');
+const backupButton=document.querySelector('#nas-backup'),backupStatus=document.querySelector('#nas-backup-status');
+const android=Capacitor.getPlatform()==='android';
 let configuredOrigin='';
 taskStatus.textContent='先设置 NAS 地址。';
+if(!android)backupStatus.textContent='请在系统浏览器打开对应的 NAS 书库地址，再进入「设置 → 备份与恢复」。';
 taskButton.addEventListener('click',async()=>{
  if(!configuredOrigin)return;
  taskButton.disabled=true;taskStatus.textContent='正在打开 NAS 书籍导入…';
  try{await reader.connect({origin:configuredOrigin,allowHttp:configuredOrigin.startsWith('http:'),tasks:true});}
  catch(error){taskStatus.textContent=error.message||'暂时无法打开 NAS 书籍导入。';}
  finally{if(taskStatus.textContent==='正在打开 NAS 书籍导入…')taskStatus.textContent='';taskButton.disabled=!configuredOrigin;}
+});
+backupButton.addEventListener('click',async()=>{
+ if(!configuredOrigin||!android)return;
+ backupButton.disabled=true;backupStatus.classList.remove('error');backupStatus.textContent='';
+ try{await reader.openBackupPage();}
+ catch(error){backupStatus.textContent=error.message||'无法打开系统浏览器，请手动打开 NAS 书库。';backupStatus.classList.add('error');}
+ finally{backupButton.disabled=!configuredOrigin;}
 });
 modes.addEventListener('change',event=>saveMode(event.target.value));
 let checking=0;
@@ -38,8 +65,12 @@ async function check(load=false){
  try{
   const {origin}=await reader.getProfile();
   if(ticket!==checking)return;
-  if(origin!==configuredOrigin||!origin)taskStatus.textContent=origin?'':'先设置 NAS 地址。';
+  if(origin!==configuredOrigin||!origin){
+   taskStatus.textContent=origin?'':'先设置 NAS 地址。';
+   if(android){backupStatus.classList.remove('error');backupStatus.textContent=origin?'':'请先配置 NAS 地址。';}
+  }
   configuredOrigin=origin;taskButton.disabled=!origin;
+  backupButton.disabled=!android||!origin;
   if(load&&origin&&!address.value)fill(origin);
   if(!origin){label('尚未设置');return;}
   label('检查登录状态…');

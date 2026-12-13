@@ -16,7 +16,7 @@ const pdfTasks=new Map(),pdfChecked=new Map(),pdfDirty=new Set();
 let pdfBackground;
 let running=null;
 let ordering=null;
-let lastShelfPull={origin:'',time:0};
+let lastShelfPull={origin:'',library:'',time:0},shelfPull;
 function writeCatalog(task){
  const current=ordering??running;
  const pending=Promise.resolve(current).catch(()=>{}).then(task).finally(()=>{if(ordering===pending)ordering=null;});
@@ -74,13 +74,27 @@ export async function nasCover(target,body){
  return result;
 }
 async function loadNasShelfSnapshot(origin,info){
- const shelves=await request('/api/shelves');
- const {books}=shelves.some(shelf=>shelf.book_ids?.length)?await request('/api/books'):{books:[]};
- if(origin!==await profile()||info.library!==(await identity()).library)throw new Error('书库连接已切换，请重新同步。');
- const result=projectShelves({origin,library:info.library},shelves,books);
- await updateLocalData(shelfCacheKey(origin),()=>result);
- lastShelfPull={origin,time:Date.now()};
- return result;
+ const scope={origin,library:info.library};
+ if(shelfPull?.origin===origin&&shelfPull.library===info.library)return shelfPull.promise;
+ const pending={...scope};
+ pending.promise=(async()=>{
+  const shelves=await request('/api/shelves');
+  const {books}=shelves.some(shelf=>shelf.book_ids?.length)?await request('/api/books'):{books:[]};
+  if(origin!==await profile()||info.library!==(await identity()).library)throw new Error('书库连接已切换，请重新同步。');
+  const result=projectShelves(scope,shelves,books,await getLocalData(shelfCacheKey(origin)));
+  if(origin!==await profile()||shelfPull!==pending)throw new Error('书库连接已切换，请重新同步。');
+  await updateLocalData(shelfCacheKey(origin),()=>result);
+  lastShelfPull={...scope,time:Date.now()};
+  return result;
+ })().finally(()=>{if(shelfPull===pending)shelfPull=undefined;});
+ shelfPull=pending;
+ return pending.promise;
+}
+export async function refreshNasShelves(){
+ const origin=await profile();
+ if(!origin)throw new Error('尚未设置 NAS。');
+ const info=await identity();
+ return loadNasShelfSnapshot(origin,info);
 }
 async function writeShelf(source,task){
  return writeCatalog(async()=>{
@@ -88,6 +102,7 @@ async function writeShelf(source,task){
   if(origin!==await profile()||source&&(source.origin!==origin||source.library!==info.library))
    throw new Error('书库连接已切换，请重新同步书单。');
   const result=await task();
+  if(shelfPull)await shelfPull.promise.catch(()=>{});
   await loadNasShelfSnapshot(origin,info);
   return result;
  });
@@ -100,6 +115,11 @@ export function createNasShelf(name,source){
 export function addNasShelfBooks(source,shelf,ids){
  if(!id(shelf.id)||!ids.length||ids.some(value=>!id(value)))throw new Error('没有选择可添加的图书。');
  return writeShelf(source,()=>request('/api/shelves/'+shelf.id+'/books',{book_ids:[...new Set(ids)]}));
+}
+export function removeNasShelfBooks(source,shelf,ids){
+ if(!id(shelf.id)||!ids.length||ids.length>500||ids.some(value=>typeof value!=='string'||!value))
+  throw new Error('请选择 1 至 500 本图书。');
+ return writeShelf(source,()=>request('/api/shelves/'+shelf.id+'/books/remove',{book_ids:[...new Set(ids)]}));
 }
 export async function queueLocalShelfBook(entryKey,source,shelf){
  if(!id(shelf.id)||!id(source.library)||source.origin!==await profile())throw new Error('书单连接已切换，请重新打开书单。');
@@ -438,10 +458,11 @@ async function synchronize(pull,activeReader,exitedKey){
  const pdfBooks=duePdfBooks(books,origin,Array.isArray(active)?active[0]:active,pull);
  const onOrigin=candidate.filter(entry=>entry.local&&!entry.state.syncTarget?
   !entry.state.importTarget?.origin||entry.state.importTarget.origin===origin:sourceFor(entry).origin===origin);
- const needsShelves=pull||origin!==lastShelfPull.origin||Date.now()-lastShelfPull.time>=120000;
+ let needsShelves=pull||origin!==lastShelfPull.origin||Date.now()-lastShelfPull.time>=120000;
  if(!onOrigin.length&&!needsShelves&&!pdfBooks.length)return {message:''};
  const info=await identity(),matched=onOrigin.filter(entry=>entry.local&&!entry.state.syncTarget?
   !entry.state.importTarget?.library||entry.state.importTarget.library===info.library:sourceFor(entry).library===info.library);
+ needsShelves||=lastShelfPull.library!==info.library;
  let shelfProblem,shelfChanges=0;
  if(needsShelves){
   try{
@@ -467,7 +488,10 @@ async function synchronize(pull,activeReader,exitedKey){
    copied+=result.copied;unsupported||=result.unsupported;}
   catch(error){problem=error;if(['401','network','tls'].includes(String(error.code)))break;}
  }
- if(shelfChanges)try{await loadNasShelfSnapshot(origin,info);}catch(error){shelfProblem=error;}
+ if(shelfChanges)try{
+  if(shelfPull)await shelfPull.promise.catch(()=>{});
+  await loadNasShelfSnapshot(origin,info);
+ }catch(error){shelfProblem=error;}
  refreshPdfText(pdfBooks,origin,info);
  if(problem||shelfProblem)return {message:(problem?'部分记录暂未同步：':'NAS 书单暂未更新：')+((problem??shelfProblem).message||'连接失败'),
   reachable:!['network','tls','401'].includes(String((problem??shelfProblem).code))};
@@ -484,6 +508,7 @@ async function synchronize(pull,activeReader,exitedKey){
 }
 export function syncOffline(pull=false,activeReader=()=>'',exitedKey=''){
  const current=typeof activeReader==='function'?activeReader:()=>activeReader;
+ if(pull&&running)return running.catch(()=>{}).then(()=>syncOffline(true,current,exitedKey));
  return running??=synchronize(pull,current,exitedKey).finally(()=>{running=null;});
 }
 export async function syncAfterReading(exitedKey,activeReader){

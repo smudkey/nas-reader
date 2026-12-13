@@ -41,14 +41,14 @@ export default function TaskPage({onUpload,uploading,uploadRevision,batch}:{onUp
  };
  return <main className="page task-center-page">
   {host?<button className="text-button task-back" onClick={()=>host.postMessage('close')}><ArrowLeft size={17} aria-hidden="true"/>返回手机设置</button>:
-   <a className="task-back" href="#/settings"><ArrowLeft size={17} aria-hidden="true"/>返回 NAS 设置</a>}
+   <a className="task-back" href="#/settings/catalog"><ArrowLeft size={17} aria-hidden="true"/>返回目录与导入</a>}
   <div className="page-heading task-page-heading"><div><h1>书籍导入</h1><p className="muted">从 NAS 目录更新书库，或上传设备上的文件。</p></div>
   </div>
   <div className="import-workbench">
    <form className="scan-config" aria-labelledby="scan-source" onSubmit={event=>{event.preventDefault();run(scan());}}>
     <h2 id="scan-source"><FolderSearch size={19} aria-hidden="true"/>扫描 NAS 目录</h2>
     <p>检查已授权的位置，把新增或变化的文件收录到书库。</p>
-    {folderError?<p role="alert" className="error">{folderError}</p>:folders?.length===0?<p>还没有扫描目录。{host?<button className="text-button" type="button" onClick={()=>host.postMessage('close')}>返回设置添加</button>:<a href="#/settings">前往设置添加</a>}</p>:
+    {folderError?<p role="alert" className="error">{folderError}</p>:folders?.length===0?<p>还没有扫描目录。{host?<button className="text-button" type="button" onClick={()=>host.postMessage('close')}>返回设置添加</button>:<a href="#/settings/catalog">前往设置添加</a>}</p>:
      <label className="task-scope">扫描范围<select value={scope} disabled={!folders||scanning} onChange={event=>setScope(event.target.value)}><option value="">{folders?'全部目录（'+folders.length+'）':'正在读取目录…'}</option>{folders?.map(folder=><option key={folder.id} value={folder.id} disabled={!folder.available}>{folder.name}{folder.available?'':' · 不可访问'}</option>)}</select></label>}
     <fieldset className="scan-modes" disabled={!ready||scanning}>
      <legend>扫描策略</legend>

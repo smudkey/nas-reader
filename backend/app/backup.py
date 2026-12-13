@@ -24,6 +24,27 @@ def memberships(value, books):
     return json.dumps(list(dict.fromkeys(books.get(item, item) for item in ids)), ensure_ascii=False)
 
 
+def remap_shelves(db, books):
+    """Translate existing shelf references even when the stale book row is gone."""
+    for row in db.execute('SELECT id,book_ids FROM shelves').fetchall():
+        ids = memberships(row['book_ids'], books)
+        if json.loads(ids) != json.loads(row['book_ids']):
+            db.execute('UPDATE shelves SET book_ids=? WHERE id=?', (ids, row['id']))
+
+
+def merge_shelf(db, row, books):
+    incoming = memberships(row['book_ids'], books)
+    current = db.execute('SELECT book_ids FROM shelves WHERE id=?', (row['id'],)).fetchone()
+    if current is None:
+        db.execute('INSERT INTO shelves(id,name,book_ids) VALUES(?,?,?)', (row['id'], row['name'], incoming))
+    else:
+        # Local edits and ordering take precedence. Keep backup-only members,
+        # including unresolved members that may be found by a future scan.
+        merged = list(dict.fromkeys(json.loads(current['book_ids']) + json.loads(incoming)))
+        if merged != json.loads(current['book_ids']):
+            db.execute('UPDATE shelves SET book_ids=? WHERE id=?', (json.dumps(merged, ensure_ascii=False), row['id']))
+
+
 def match(db, rows, *, repair=False):
     """Resolve incoming book/version IDs only where the complete evidence is consistent."""
     by_id, by_hash, owned = {}, {}, set()
@@ -145,16 +166,13 @@ def collapse(db, books, versions):
         SELECT b.dst,c.revision,c.source,c.page,COALESCE(v.dst,c.version_id),c.jpeg
         FROM manual_covers c JOIN backup_book_map b ON b.src=c.book_id
         LEFT JOIN backup_version_map v ON v.src=c.version_id""")
-    for row in db.execute('SELECT id,book_ids FROM shelves').fetchall():
-        ids = memberships(row['book_ids'], books)
-        if json.loads(ids) != json.loads(row['book_ids']):
-            db.execute('UPDATE shelves SET book_ids=? WHERE id=?', (ids, row['id']))
+    remap_shelves(db, books)
     db.execute('DELETE FROM books WHERE id IN (SELECT src FROM backup_book_map)')
     db.execute('DROP TABLE backup_book_map')
     db.execute('DROP TABLE backup_version_map')
 
 
-def restore(db, data):
+def restore(db, data, *, source_available):
     columns = {t: tuple(row['name'] for row in db.execute('PRAGMA table_info('+t+')')) for t in TABLES}
     for table in TABLES:
         rows = data.get(table, [])
@@ -167,7 +185,10 @@ def restore(db, data):
     books, versions, _, _ = match(db, source_versions)
     legacy_books, legacy_versions, _, _ = match(db, source_versions, repair=True)
     collapse(db, legacy_books, legacy_versions)
-    retained = {row[0] for row in db.execute('SELECT id FROM versions UNION SELECT version_id FROM pages')}
+    if books:
+        remap_shelves(db, books)
+    existing_versions = {row[0] for row in db.execute('SELECT id FROM versions')}
+    retained = existing_versions | {row[0] for row in db.execute('SELECT DISTINCT version_id FROM pages')}
     write = {t: 'INSERT OR IGNORE INTO '+t+'('+','.join(c)+') VALUES ('+','.join('?' for _ in c)+')'
              for t, c in columns.items()}
     for table in TABLES:
@@ -183,12 +204,19 @@ def restore(db, data):
                 continue  # Do not let a removed alias hide the surviving book.
             if table == 'versions' and row['id'] in versions:
                 continue   # Keep the current version ID, source path and access state.
+            if table == 'versions':
+                if row['id'] in existing_versions:
+                    continue   # Existing versions and extracted pages keep their source.
+                # The backup contains metadata, not files or derived PDF caches.
+                row['derived'] = ''
+                row['available'] = int(bool(row['available']) and source_available(row))
             if 'book_id' in row:
                 row['book_id'] = books.get(row['book_id'], row['book_id'])
             if 'version_id' in row:
                 row['version_id'] = versions.get(row['version_id'], row['version_id'])
-            if table == 'shelves' and books:
-                row['book_ids'] = memberships(row['book_ids'], books)
+            if table == 'shelves':
+                merge_shelf(db,row,books)
+                continue
             if table == 'layouts' and row['version_id'] in retained:
                 continue   # Layout caches are tied to the canonical extracted text.
             db.execute(write[table], [row[key] for key in columns[table]])

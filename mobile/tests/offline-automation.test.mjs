@@ -32,12 +32,14 @@ test('moving an available NAS book preserves hidden members at their original in
  assert.deepEqual(moveShelfMember(order,['a','b','c'],'hidden',1),order);
 });
 
-test('NAS shelves preserve order without counting another NAS copy or downloading any book',()=>{
+test('NAS shelves preserve missing positions without substituting a copy from another NAS',()=>{
  const source={origin:'https://nas',library:'one'};
  const books=[{id:'a',title:'甲',versions:[{id:'v',format:'pdf',available:true}]},{id:'b',title:'乙',versions:[]}];
  const snapshot=projectShelves(source,[{id:'s',name:'阅读',book_ids:['b','missing','a']}],books);
  const imported={key:'phone',local:true,state:{syncTarget:{...source,book:'a',version:'v'}}};
  const another={key:'other',origin:'https://nas',library:'two',book:{id:'b'},version:{id:'w'}};
  const result=shelfEntries(snapshot,snapshot.shelves[0],[imported,another]);
- assert.deepEqual(result.map(({book,copy})=>[book.id,copy?.key]),[['b',undefined],['a','phone']]);
+ assert.deepEqual(result.map(({book,copy,missing})=>[book.id,copy?.key,missing]),[
+  ['b',undefined,false],['missing',undefined,true],['a','phone',false]
+ ]);
 });

@@ -209,15 +209,15 @@ def cover_metadata(db, where="", args=()):
     return {bid: _metadata(row) for bid, row in cover_rows(db, where, args).items()}
 
 
-def backup_manual_covers(db):
-    return [{**dict(row), "jpeg": base64.b64encode(row["jpeg"]).decode("ascii")}
-            for row in db.execute("SELECT book_id,revision,source,page,version_id,jpeg FROM manual_covers")]
+def iter_backup_manual_covers(db):
+    for row in db.execute("SELECT book_id,revision,source,page,version_id,jpeg FROM manual_covers"):
+        yield {**dict(row), "jpeg": base64.b64encode(row["jpeg"]).decode("ascii")}
 
 
-def backup_automatic_covers(db):
-    return [{**dict(row), "jpeg": base64.b64encode(row["jpeg"]).decode("ascii")}
-            for row in db.execute("""SELECT c.version_id,v.hash,c.revision,c.jpeg FROM automatic_covers c
-                JOIN versions v ON v.id=c.version_id WHERE c.revision IS NOT NULL AND c.jpeg IS NOT NULL""")]
+def iter_backup_automatic_covers(db):
+    for row in db.execute("""SELECT c.version_id,v.hash,c.revision,c.jpeg FROM automatic_covers c
+            JOIN versions v ON v.id=c.version_id WHERE c.revision IS NOT NULL AND c.jpeg IS NOT NULL"""):
+        yield {**dict(row), "jpeg": base64.b64encode(row["jpeg"]).decode("ascii")}
 
 
 def _checked_backup_jpeg(encoded, revision, source, page=None):

@@ -1,4 +1,5 @@
 import json
+import errno
 from contextlib import contextmanager
 import pytest
 from fastapi.testclient import TestClient
@@ -62,7 +63,44 @@ def test_legacy_invalid_preferences_are_safely_filtered_on_read(client):
  client.app.state.store.run("INSERT OR REPLACE INTO preferences VALUES('reader',?)",(json.dumps({'fontSize':'broken','lineHeight':1.9,'swipeToTurn':False}),))
  assert client.get('/api/preferences').json()=={'lineHeight':1.9,'swipeToTurn':False}
 
-def test_backup_has_one_consistent_snapshot_during_concurrent_reading_writes(client,monkeypatch):
+def test_backup_download_is_a_private_json_attachment(client):
+ with TestClient(client.app) as anonymous:
+  assert anonymous.get('/api/backup/download').status_code==401
+ result=client.get('/api/backup/download',headers={'Accept-Encoding':'gzip'}).raise_for_status()
+ assert result.headers['content-type'].startswith('application/json')
+ assert result.headers['content-disposition'].startswith('attachment;')
+ assert '.json' in result.headers['content-disposition']
+ assert result.headers['cache-control']=='no-store'
+ assert int(result.headers['content-length'])==len(result.content)
+ backup=result.json()
+ assert backup['schema']==1
+ assert not {'users','sessions'} & backup['tables'].keys()
+
+def test_backup_download_reports_completion_only_to_its_session(client):
+ attempt='a'*32
+ status='/api/backup/download/status?attempt='+attempt
+ assert client.get(status).raise_for_status().json()['state']=='waiting'
+ client.get('/api/backup/download?attempt='+attempt).raise_for_status()
+ assert client.get(status).raise_for_status().json()=={'state':'done','percent':100}
+ with TestClient(client.app,headers={'X-Requested-With':'NASReader'}) as other:
+  other.post('/api/auth/login',json={'password':'QA-Release-2026!'}).raise_for_status()
+  assert other.get(status).raise_for_status().json()['state']=='waiting'
+
+def test_backup_download_reports_disk_full_in_status(client,monkeypatch):
+ from app import backup_export
+ def full(*args,**kwargs):
+  raise OSError(errno.ENOSPC,'fixture private disk path')
+ monkeypatch.setattr(backup_export.tempfile,'SpooledTemporaryFile',full)
+ attempt='b'*32
+ result=client.get('/api/backup/download?attempt='+attempt)
+ assert result.status_code==507
+ status=client.get('/api/backup/download/status?attempt='+attempt).raise_for_status().json()
+ assert status['state']=='failed'
+ assert '空间不足' in status['detail']==result.json()['detail']
+ assert 'private disk path' not in status['detail']
+
+@pytest.mark.parametrize('path',['/api/backup','/api/backup/download'])
+def test_backup_has_one_consistent_snapshot_during_concurrent_reading_writes(client,monkeypatch,path):
  response=client.post('/api/upload',files={'file':('snapshot.txt','Original snapshot content'.encode())});assert response.status_code==200
  book=response.json();store=client.app.state.store;original_db=store.db;inserted=False
  class Connection:
@@ -80,7 +118,7 @@ def test_backup_has_one_consistent_snapshot_during_concurrent_reading_writes(cli
  def instrumented():
   with original_db() as db:yield Connection(db)
  monkeypatch.setattr(store,'db',instrumented)
- tables=client.get('/api/backup').json()['tables']
+ tables=client.get(path).raise_for_status().json()['tables']
  assert inserted
  assert tables['books'][0]['title']=='snapshot'
  assert not any(n['id']=='concurrent-note' for n in tables['notes']), 'backup mixed records from two database snapshots'

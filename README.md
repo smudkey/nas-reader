@@ -2,9 +2,9 @@
 
 NAS 书库是一款自托管的私人电子书管理与阅读工具。把 NAS 上的藏书整理成可搜索的书库，在电脑、平板或手机上阅读；Android 客户端也可独立使用，导入或下载的书断网照样能读。
 
-**当前版本：1.2.17 修订版（r2） · 作者：Dong Kuifeng**
+**当前版本：1.2.17 修订版（r3） · 作者：Dong Kuifeng**
 
-[下载 Android APK](../../releases/download/v1.2.17-r2/nas-reader-android-1.2.17-r2.apk) · [查看发行说明与 SHA-256](../../releases/tag/v1.2.17-r2) · [部署和构建](docs/install-and-build.md)
+[下载 Android APK](https://github.com/smudkey/nas-reader/releases/download/v1.2.17-r3/nas-reader-android-1.2.17-settings.apk) · [查看发行说明与 SHA-256](https://github.com/smudkey/nas-reader/releases/tag/v1.2.17-r3) · [部署和构建](docs/install-and-build.md)
 
 ![NAS 书库网页版首页，展示最近阅读、全部图书和真实封面缩略图](docs/screenshots/library.png)
 
@@ -33,7 +33,7 @@ NAS 书库是一款自托管的私人电子书管理与阅读工具。把 NAS �
 
 ## 开始使用
 
-**Android**：下载 APK 后安装。打开应用即可导入本地图书；如需连接书库，在右下角「设置」填写 NAS 书库地址和密码，登录后会回到手机版书库。使用下载图标可逐本保存供离线阅读。最低安装系统为 Android 6.0，建议更新 Android System WebView。同签名旧版本可直接覆盖升级。
+**Android**：下载 APK 后安装。打开应用即可导入本地图书；如需连接书库，在「设置 → NAS 连接与同步」填写 NAS 书库地址和密码，登录后会回到手机版书库。使用下载图标可逐本保存供离线阅读。最低安装系统为 Android 6.0，建议更新 Android System WebView。同签名旧版本可直接覆盖升级。
 
 **iOS**：仓库仅提供 iOS 工程。由于没有 macOS 环境，无法构建 Apple 客户端。
 
@@ -43,7 +43,7 @@ NAS 书库是一款自托管的私人电子书管理与阅读工具。把 NAS �
 2. **下载源码并创建配置。** 在 NAS 上选择存放项目的目录，执行：
 
    ```sh
-   git clone --branch v1.2.17-r2 https://github.com/smudkey/nas-reader.git
+   git clone --branch v1.2.17-r3 https://github.com/smudkey/nas-reader.git
    cd nas-reader
    cp .env.example .env
    ```
@@ -64,7 +64,7 @@ NAS 书库是一款自托管的私人电子书管理与阅读工具。把 NAS �
    docker compose exec -T app cat /data/setup-token.txt
    ```
 
-6. **扫描文档并开始阅读。** 登录后进入「设置 → 文档目录」，添加容器内的 `/library` 或其中的子目录，点「添加并扫描」。在「书籍导入」查看进度，完成后在「我的书库」打开图书。Compose 以只读方式挂载原始文档；上传的书籍、笔记和阅读记录写入 `READER_DATA`。
+6. **扫描文档并开始阅读。** 登录后进入「设置 → 目录与导入 → 添加文档目录」，添加容器内的 `/library` 或其中的子目录，点「添加并扫描」。在「书籍导入」查看进度，完成后在「我的书库」打开图书。Compose 以只读方式挂载原始文档；上传的书籍、笔记和阅读记录写入 `READER_DATA`。
 
 **飞牛应用中心安装**：注册包名为 `dk-nas-reader`，应用名称为「NAS 书库」。应用尚未在飞牛应用商店发布。可以按[部署与构建指南](docs/install-and-build.md)构建签名安装包，在应用中心手动安装，安装后点击桌面图标打开。GitHub 发行页提供 Android APK 下载。
 
@@ -79,3 +79,16 @@ NAS 书库是一款自托管的私人电子书管理与阅读工具。把 NAS �
 | `tools/` | 打包、源码导出与版本检查 |
 
 应用原创代码采用 [MIT 许可](LICENSE)。第三方组件沿用各自的许可，见[第三方组件说明](THIRD_PARTY_NOTICES.md)。
+
+## 自愿赞助
+
+本项目开源免费，所有代码可自由使用。
+
+赞助完全自愿，仅用来鼓励作者持续维护项目。
+
+赞助后不提供任何承诺、咨询、定制或 bug 修复保证。
+
+> 请理性打赏，量力而行。
+
+<a href="docs/sponsor/wechat.png"><img src="docs/sponsor/wechat.png" width="200" alt="微信支付赞助二维码"></a>
+<a href="docs/sponsor/alipay.png"><img src="docs/sponsor/alipay.png" width="200" alt="支付宝赞助二维码"></a>

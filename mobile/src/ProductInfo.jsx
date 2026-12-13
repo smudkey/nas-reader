@@ -31,6 +31,6 @@ export default function ProductInfo({origin,onClose}){
    [summary.counts.reading,'在读'],[summary.counts.finished,'已读完']].map(([value,label])=><div key={label}><dt>{label}</dt><dd>{value.toLocaleString('zh-CN')}</dd></div>)}</dl>
    {state!=='connected'&&<p className="muted">上次更新：{new Date(summary.checkedAt).toLocaleString('zh-CN',{hour12:false})}</p>}</>
    :<p className="muted">{state==='checking'?'正在读取藏书统计…':'连接并登录 NAS 后可查看。'}</p>}
-  {state!=='connected'&&<a className="offline-read" href="/settings.html">前往 NAS 设置</a>}
+  {state!=='connected'&&<a className="offline-read" href="/settings.html#connection">前往 NAS 设置</a>}
  </Dialog>;
 }

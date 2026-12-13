@@ -1,8 +1,9 @@
 import {useEffect,useRef,useState,type PointerEvent as ReactPointerEvent} from 'react';
-import {ArrowDown,ArrowUp,GripVertical,MoreHorizontal,Pencil,Trash2} from 'lucide-react';
+import {ArrowDown,ArrowUp,BookMarked,ChevronRight,GripVertical,MoreHorizontal,Pencil,Plus,Search,Trash2} from 'lucide-react';
 import {api,askConfirm,go,notify,type Shelf} from './api';
 import {Dialog,Empty} from './components';
 import {createShelfPress,moveShelf,nextShelfMenu} from './shelfManagement';
+import './shelfCollections.css';
 
 type Props={shelves:Shelf[];count:(shelf:Shelf)=>number;onCreate:()=>void;onRefresh:()=>Promise<void>;onChange:(shelves:Shelf[])=>void};
 type Drag={id:string;pointerId:number;before:string[];ids:string[];startY:number;x:number;y:number;moved:boolean};
@@ -13,6 +14,7 @@ export default function ShelfManager({shelves,count,onCreate,onRefresh,onChange}
  const [name,setName]=useState('');
  const [pending,setPending]=useState(false);
  const [notice,setNotice]=useState('');
+ const [query,setQuery]=useState('');
  const [draft,setDraft]=useState<string[]|null>(null);
  const [dragging,setDragging]=useState<string|null>(null);
  const list=useRef<HTMLUListElement>(null);
@@ -107,34 +109,40 @@ export default function ShelfManager({shelves,count,onCreate,onRefresh,onChange}
  };
  const byId=new Map(shelves.map(s=>[s.id,s]));
  const ordered=draft?draft.flatMap(id=>byId.has(id)?[byId.get(id)!]:[]):shelves;
+ const needle=query.trim().toLocaleLowerCase(),visible=ordered.filter(s=>!needle||s.name.toLocaleLowerCase().includes(needle));
  return <section className="page shelf-manager" onKeyDown={event=>{if(event.key==='Escape'&&menu){event.stopPropagation();closeMenu(true);}}}>
-  <div className="page-heading"><h1>我的书单</h1><button className="primary" onClick={onCreate} disabled={pending||!!dragging}>新建书单</button></div>
+  <div className="collection-heading"><div><h1>我的书单</h1><p>{shelves.length} 份书单 · 按主题整理你的阅读顺序</p></div>
+   <div className="collection-heading-actions"><button className="primary" onClick={onCreate} disabled={pending||!!dragging}><Plus size={17} aria-hidden="true"/>新建书单</button></div></div>
   {shelves.length===0?<Empty title="用书单安排阅读顺序"><p>例如创建“理财入门”，把想读的书按顺序加入。</p></Empty>:<>
-   <p className="muted shelf-help" id="shelf-help">拖动左侧手柄排序，松开后自动保存。长按书单或点按更多，可重命名、移动或移除。</p>
+   <div className="collection-controls shelf-directory-controls">
+    <label className="collection-search shelf-directory-search"><Search size={16} aria-hidden="true"/><input type="search" aria-label="搜索书单" placeholder="搜索书单名称" value={query} disabled={!!dragging} onChange={event=>{setQuery(event.target.value);setMenu(null);}}/></label>
+    <p className="muted shelf-help" id="shelf-help">{needle?'找到 '+visible.length+' 份书单':'拖动手柄调整书单顺序；更多操作中可重命名或移除书单。'}</p>
+   </div>
    <ul className="shelf-list" ref={list} aria-label="书单排序" aria-describedby="shelf-help" aria-busy={pending}>
-    {ordered.map((shelf,index)=><ShelfRow key={shelf.id} shelf={shelf} count={count(shelf)} pending={pending||!!dragging} dragging={dragging===shelf.id} expanded={menu===shelf.id} onActions={action=>setMenu(current=>nextShelfMenu(current,shelf.id,action))} onDrag={event=>startDrag(event,shelf.id)} onKeyboardMove={direction=>{const target=ordered[index+direction];if(target)void saveOrder(moveShelf(shelves.map(s=>s.id),shelf.id,target.id),shelves.map(s=>s.id));}}>
+    {visible.map((shelf,index)=><ShelfRow key={shelf.id} shelf={shelf} count={count(shelf)} reorderable={!needle} pending={pending||!!dragging} dragging={dragging===shelf.id} expanded={menu===shelf.id} onActions={action=>setMenu(current=>nextShelfMenu(current,shelf.id,action))} onDrag={event=>startDrag(event,shelf.id)} onKeyboardMove={direction=>{const target=ordered[index+direction];if(target)void saveOrder(moveShelf(shelves.map(s=>s.id),shelf.id,target.id),shelves.map(s=>s.id));}}>
      {menu===shelf.id&&<div className="shelf-actions" role="group" aria-label={shelf.name+'的操作'}>
       <button onClick={()=>{setRenaming(shelf);setName(shelf.name);setMenu(null);}}><Pencil size={16}/>重命名</button>
-      <button disabled={pending||index===0} onClick={()=>void saveOrder(moveShelf(shelves.map(s=>s.id),shelf.id,ordered[index-1].id),shelves.map(s=>s.id))}><ArrowUp size={16}/>上移</button>
-      <button disabled={pending||index===ordered.length-1} onClick={()=>void saveOrder(moveShelf(shelves.map(s=>s.id),shelf.id,ordered[index+1].id),shelves.map(s=>s.id))}><ArrowDown size={16}/>下移</button>
+      {!needle&&<button disabled={pending||index===0} onClick={()=>void saveOrder(moveShelf(shelves.map(s=>s.id),shelf.id,ordered[index-1].id),shelves.map(s=>s.id))}><ArrowUp size={16}/>上移</button>}
+      {!needle&&<button disabled={pending||index===ordered.length-1} onClick={()=>void saveOrder(moveShelf(shelves.map(s=>s.id),shelf.id,ordered[index+1].id),shelves.map(s=>s.id))}><ArrowDown size={16}/>下移</button>}
       <button className="danger" onClick={()=>void remove(shelf)}><Trash2 size={16}/>移除书单</button>
      </div>}
     </ShelfRow>)}
    </ul>
+   {!visible.length&&<Empty title="没有找到对应书单"><button onClick={()=>setQuery('')}>清除搜索</button></Empty>}
   </>}
   <p className="shelf-status muted" role="status" aria-live="polite">{pending?'正在保存…':notice}</p>
   {renaming&&<Dialog title="重命名书单" onClose={()=>{if(!pending)setRenaming(null);}}><form onSubmit={event=>{event.preventDefault();void rename();}}><label>书单名称<input autoFocus value={name} onChange={event=>setName(event.target.value)} required maxLength={100} disabled={pending}/></label><div className="row"><button type="button" disabled={pending} onClick={()=>setRenaming(null)}>取消</button><button className="primary" disabled={pending||!name.trim()}>{pending?'正在保存…':'保存名称'}</button></div></form></Dialog>}
  </section>;
 }
 
-function ShelfRow({shelf,count,pending,dragging,expanded,onActions,onDrag,onKeyboardMove,children}:{shelf:Shelf;count:number;pending:boolean;dragging:boolean;expanded:boolean;onActions:(action:'open'|'toggle')=>void;onDrag:(event:ReactPointerEvent<HTMLButtonElement>)=>void;onKeyboardMove:(direction:number)=>void;children:React.ReactNode}){
+function ShelfRow({shelf,count,reorderable,pending,dragging,expanded,onActions,onDrag,onKeyboardMove,children}:{shelf:Shelf;count:number;reorderable:boolean;pending:boolean;dragging:boolean;expanded:boolean;onActions:(action:'open'|'toggle')=>void;onDrag:(event:ReactPointerEvent<HTMLButtonElement>)=>void;onKeyboardMove:(direction:number)=>void;children:React.ReactNode}){
  const action=useRef(onActions);action.current=onActions;
  const [press]=useState(()=>createShelfPress(()=>action.current('open')));
  useEffect(()=>()=>press.cancel(),[press]);
  return <li className={'shelf-row managed-shelf'+(dragging?' dragging':'')} data-shelf-id={shelf.id}>
   <div className="shelf-main-row">
-   <button className="icon-button shelf-drag-handle" aria-label={'拖动排序：'+shelf.name} aria-describedby="shelf-help" title="拖动排序，也可按上、下方向键移动" disabled={pending&&!dragging} onPointerDown={onDrag} onKeyDown={event=>{if(event.key==='ArrowUp'||event.key==='ArrowDown'){event.preventDefault();if(!pending)onKeyboardMove(event.key==='ArrowUp'?-1:1);}}}><GripVertical size={21}/></button>
-   <button className="shelf-open" disabled={pending} onPointerDown={event=>{if(event.isPrimary&&event.button===0)press.start(event.clientX,event.clientY);}} onPointerMove={event=>press.move(event.clientX,event.clientY)} onPointerUp={()=>press.end()} onPointerCancel={()=>press.cancel()} onPointerLeave={()=>press.end()} onContextMenu={event=>{event.preventDefault();press.cancel();onActions('open');}} onClick={()=>{if(!press.consumeClick())go('/library/'+shelf.id);}}><span>{shelf.name}</span><small>{count} 本</small></button>
+   {reorderable?<button className="icon-button shelf-drag-handle" aria-label={'拖动排序：'+shelf.name} aria-describedby="shelf-help" title="拖动排序，也可按上、下方向键移动" disabled={pending&&!dragging} onPointerDown={onDrag} onKeyDown={event=>{if(event.key==='ArrowUp'||event.key==='ArrowDown'){event.preventDefault();if(!pending)onKeyboardMove(event.key==='ArrowUp'?-1:1);}}}><GripVertical size={21}/></button>:<span aria-hidden="true"/>}
+   <button className="shelf-open" disabled={pending} onPointerDown={event=>{if(event.isPrimary&&event.button===0)press.start(event.clientX,event.clientY);}} onPointerMove={event=>press.move(event.clientX,event.clientY)} onPointerUp={()=>press.end()} onPointerCancel={()=>press.cancel()} onPointerLeave={()=>press.end()} onContextMenu={event=>{event.preventDefault();press.cancel();onActions('open');}} onClick={()=>{if(!press.consumeClick())go('/library/'+shelf.id);}}><BookMarked className="shelf-index-icon" size={20} aria-hidden="true"/><span>{shelf.name}<small>{count} 本</small></span><ChevronRight size={17} aria-hidden="true"/></button>
    <button className="icon-button shelf-more" aria-label={'更多操作：'+shelf.name} aria-expanded={expanded} aria-controls={'shelf-actions-'+shelf.id} disabled={pending} onClick={()=>onActions('toggle')}><MoreHorizontal size={22}/></button>
   </div>
   {expanded&&<div id={'shelf-actions-'+shelf.id}>{children}</div>}
