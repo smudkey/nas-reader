@@ -55,6 +55,8 @@ public final class ReaderActivity extends AppCompatActivity {
             finish();
             return;
         }
+        String requestedPath = getIntent().getStringExtra("readPath");
+        final boolean onlineBook = isReadingRoute(requestedPath);
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R)
             getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
@@ -87,6 +89,8 @@ public final class ReaderActivity extends AppCompatActivity {
                 if (!isReadingRoute(url)) {
                     view.setKeepScreenOn(false);
                     if (readingVoice != null) readingVoice.stop(null);
+                    String page = Uri.parse(url).getFragment();
+                    if (onlineBook && page != null && page.matches("/library(?:/.*)?")) finish();
                 }
             }
             @Override public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
@@ -126,10 +130,10 @@ public final class ReaderActivity extends AppCompatActivity {
         });
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override public void handleOnBackPressed() {
-                if (web.canGoBack()) web.goBack(); else finish();
+                if (!onlineBook && web.canGoBack()) web.goBack(); else finish();
             }
         });
-        String path = getIntent().getStringExtra("readPath");
+        String path = requestedPath;
         if (path == null || !("/#/settings/tasks".equals(path) || path.matches("/#/read/[0-9a-f]{32}/[0-9a-f]{32}(?:\\?restart=1)?"))) path = "/";
         if (state == null || web.restoreState(state) == null) web.loadUrl(origin + path);
     }
@@ -223,8 +227,7 @@ public final class ReaderActivity extends AppCompatActivity {
     private void showError(String message) {
         if (isFinishing() || isDestroyed() || errorDialog != null && errorDialog.isShowing()) return;
         errorDialog = new AlertDialog.Builder(this).setTitle("NAS 书库").setMessage(message)
-            .setPositiveButton("返回书库首页", (dialog, button) -> web.loadUrl(origin + "/"))
-            .setNegativeButton("返回连接页", (dialog, button) -> finish()).show();
+            .setPositiveButton("返回手机书库", (dialog, button) -> finish()).show();
     }
 
     @Override protected void onSaveInstanceState(Bundle out) {

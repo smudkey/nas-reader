@@ -13,7 +13,7 @@ import {indexPassageMarks} from './textPagination';
 const noMarks=new Map();
 
 export type TextAnchor={section:number;paragraph:number;offset:number};
-export type TextLocation={anchor:TextAnchor;page:number;pages:number;referencePage?:number;referencePages?:number;fraction:number;screenKey?:string;pending?:boolean;canPrevious?:boolean;canNext?:boolean};
+export type TextLocation={anchor:TextAnchor;page:number;pages:number;referencePage?:number;referencePages?:number;fraction:number;screenKey?:string;pending?:boolean;canPrevious?:boolean;canNext?:boolean;singleLeaf?:boolean};
 export type TextPagesHandle={turn:(direction:number)=>void;seek:(fraction:number)=>void;page:(index:number)=>void;locate:(anchor:TextAnchor&{align?:'start'})=>void;location:()=>TextLocation};
 type Props={sections:Content['sections'];title:string;pdf:boolean;format?:string;outline?:Content['outline'];onOutline?:(items:TextOutlineItem[])=>void;prefs:Preferences;notes:Note[];search?:TextMatch;allowSpread?:boolean;initial:TextAnchor;onLocation:(location:TextLocation)=>void;suspended?:boolean;indexStore?:TextIndexStore;onIndexProgress?:(percent:number)=>void};
 type Target={kind:'page'|'fraction';value:number};
@@ -47,11 +47,24 @@ export default forwardRef<TextPagesHandle,Props>(function TextPages({sections,ti
  const publish=(page:TextPage,preserve=false,repaint=true)=>{
   if(!visible.current)return;
   const c=job.current;if(!preserve)anchor.current=toAnchor(page.start);
-  if(repaint)paintTextPage(visible.current,blocks,marks,page,search);c.current=page;
+  if(repaint){
+   const article=visible.current,container=frame.current;
+   if(container)delete container.dataset.singleLeaf;
+   paintTextPage(article,blocks,marks,page,search);
+   // Inspect only the final spread. The visual offset never changes its page
+   // boundaries or the content coordinates used for notes and resuming.
+   if(container&&c.columns===2&&page.end.block>=blocks.length){
+    const range=document.createRange();range.selectNodeContents(article);
+    const middle=article.getBoundingClientRect().left+article.clientWidth/2;
+    const rects=Array.from(range.getClientRects()).filter(rect=>rect.width>0&&rect.height>0);
+    if(rects.length&&rects.every(rect=>rect.right<=middle+1))container.dataset.singleLeaf='left';
+   }
+  }
+  c.current=page;
   const target=toCursor(anchor.current),index=c.ready?pageAt(c.pages,page.start):state.current.page;
   const total=c.ready?Math.max(1,c.pages.length):state.current.pages;
   const fraction=c.ready?(total>1?index/(total-1):1):(source.offsets[target.block]+target.offset)/Math.max(1,source.offsets.at(-1)||1);
-  const next={anchor:{...anchor.current},page:index,pages:total,screenKey:[page.start.block,page.start.offset,page.end.block,page.end.offset].join(':'),referencePage:referencePageAt(reference,preserve?target:page.start),referencePages:reference.length,fraction,pending:!c.ready,canPrevious:compareCursor(page.start,{block:0,offset:0})>0,canNext:compareCursor(page.end,{block:blocks.length,offset:0})<0};
+  const next={anchor:{...anchor.current},page:index,pages:total,screenKey:[page.start.block,page.start.offset,page.end.block,page.end.offset].join(':'),referencePage:referencePageAt(reference,preserve?target:page.start),referencePages:reference.length,fraction,pending:!c.ready,canPrevious:compareCursor(page.start,{block:0,offset:0})>0,canNext:compareCursor(page.end,{block:blocks.length,offset:0})<0,singleLeaf:!!frame.current?.dataset.singleLeaf};
   state.current=next;setLocation(next);callback.current(next);
  };
  const capacity=()=>{
@@ -111,6 +124,8 @@ export default forwardRef<TextPagesHandle,Props>(function TextPages({sections,ti
   const c=job.current;clearTimeout(c.timer);cancelAnimationFrame(c.paint);const generation=++c.generation;
   c.width=view.clientWidth;c.height=view.clientHeight;
   c.columns=allowSpread?2:1;
+  // The new column geometry must be in place before painting its first page.
+  view.dataset.columns=String(c.columns);
   setColumns(c.columns);c.ready=false;c.pages=[];c.nearby=[];c.back=[];c.forward=[];setError('');
   const store=inputs.current.indexStore,signature=store?textIndexSignature(store.source,c.width,c.height,prefs)+(c.columns===2?':spread':''):'';
   store?.profile?.({width:c.width,height:c.height,windowWidth:innerWidth,windowHeight:innerHeight});

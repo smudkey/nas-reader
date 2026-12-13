@@ -2,3 +2,6 @@
 set -eu
 source "$TRIM_APPDEST/docker/lifecycle.sh"
 reader_remove
+if [ "${wizard_reader_uninstall_data:-keep}" = purge-reader-data ]; then
+  reader_purge_data
+fi

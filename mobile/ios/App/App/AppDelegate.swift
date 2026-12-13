@@ -118,6 +118,7 @@ final class NasReaderPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "connect", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "getProfile", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "saveProfile", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "loginNas", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "openOnlineBook", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "offlineRequest", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "downloadOffline", returnType: CAPPluginReturnPromise),
@@ -154,6 +155,35 @@ final class NasReaderPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         UserDefaults.standard.set(origin.absoluteString, forKey: "nasReaderOrigin")
         call.resolve()
+    }
+
+    @objc func loginNas(_ call: CAPPluginCall) {
+        guard let origin = NasOrigin.parse(call.getString("origin") ?? "", allowHTTP: call.getBool("allowHttp") ?? false) else {
+            call.reject("书库地址无效。HTTP 仅可用于你确认过的私有局域网 IPv4 地址。")
+            return
+        }
+        let password = call.getString("password") ?? ""
+        guard password.utf16.count <= 4096 else { call.reject("密码过长。", "400"); return }
+        if password.isEmpty {
+            runOffline(call, path: "/api/mobile/identity", authenticateOrigin: origin)
+            return
+        }
+        NasProbe.start(origin: origin) { error in
+            if let error = error { call.reject(error); return }
+            do {
+                try NasOfflineTransport.login(origin: origin, password: password) { result, detail, code in
+                    guard let cookie = result?["cookie"] as? HTTPCookie else {
+                        call.reject(detail ?? "暂时连不上 NAS，请检查连接后重试。", code ?? "network")
+                        return
+                    }
+                    DispatchQueue.main.async {
+                        WKWebsiteDataStore.default().httpCookieStore.setCookie(cookie) {
+                            self.runOffline(call, path: "/api/mobile/identity", authenticateOrigin: origin)
+                        }
+                    }
+                }
+            } catch { call.reject("无法登录 NAS，请检查书库地址。", "response") }
+        }
     }
 
     @objc func openOnlineBook(_ call: CAPPluginCall) {
@@ -208,9 +238,9 @@ final class NasReaderPlugin: CAPPlugin, CAPBridgedPlugin {
         } catch { call.reject("暂时无法移除本机文件。", "storage") }
     }
 
-    private func runOffline(_ call: CAPPluginCall, path: String, body: Data? = nil, method: String = "GET", fileSuffix: String? = nil) {
+    private func runOffline(_ call: CAPPluginCall, path: String, body: Data? = nil, method: String = "GET", fileSuffix: String? = nil, authenticateOrigin: URL? = nil) {
         let saved = UserDefaults.standard.string(forKey: "nasReaderOrigin") ?? ""
-        guard let origin = NasOrigin.parse(saved, allowHTTP: saved.hasPrefix("http://")),
+        guard let origin = authenticateOrigin ?? NasOrigin.parse(saved, allowHTTP: saved.hasPrefix("http://")),
               let endpoint = URL(string: path, relativeTo: origin)?.absoluteURL else {
             call.reject("请先连接 NAS 并登录书库。", "401")
             return
@@ -246,7 +276,12 @@ final class NasReaderPlugin: CAPPlugin, CAPBridgedPlugin {
                         target = try NasOfflineTransport.directory().appendingPathComponent("\(hash)_\(stem)_\(fragment).\(ext)")
                     }
                     try NasOfflineTransport.start(request, target: target) { result, detail, code in
-                        if let result = result { call.resolve(result) }
+                        if let result = result {
+                            if authenticateOrigin != nil {
+                                UserDefaults.standard.set(origin.absoluteString, forKey: "nasReaderOrigin")
+                                call.resolve()
+                            } else { call.resolve(result) }
+                        }
                         else { call.reject(detail ?? "暂时连不上 NAS，或无法读取所选文件。请联网后重试。", code ?? "network") }
                     }
                 } catch { call.reject("暂时无法写入本机文件。", "storage") }
@@ -254,8 +289,8 @@ final class NasReaderPlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
     @objc func connect(_ call: CAPPluginCall) {
-        let path = (call.getBool("tasks") ?? false) ? "/#/settings/tasks" : "/"
-        openReader(call, address: call.getString("origin") ?? "", allowHTTP: call.getBool("allowHttp") ?? false, path: path)
+        guard call.getBool("tasks") == true else { call.reject("请在手机设置中登录 NAS。"); return }
+        openReader(call, address: call.getString("origin") ?? "", allowHTTP: call.getBool("allowHttp") ?? false, path: "/#/settings/tasks")
     }
     private func openReader(_ call: CAPPluginCall, address: String, allowHTTP: Bool, path: String) {
         guard let origin = NasOrigin.parse(address, allowHTTP: allowHTTP) else {
@@ -288,6 +323,8 @@ private final class NasOfflineTransport: NSObject, URLSessionDataDelegate, @unch
     private let target: URL?
     private let temporary: URL?
     private let file: FileHandle?
+    private let loginOrigin: URL?
+    private var loginCookie: HTTPCookie?
     private var status = 0
     private var expected: Int64 = -1
     private var received: Int64 = 0
@@ -307,8 +344,9 @@ private final class NasOfflineTransport: NSObject, URLSessionDataDelegate, @unch
         try folder.setResourceValues(flags)
         return folder
     }
-    init(target: URL?, completion: @escaping ([String: Any]?, String?, String?) -> Void) throws {
+    init(target: URL?, loginOrigin: URL?, completion: @escaping ([String: Any]?, String?, String?) -> Void) throws {
         self.target = target
+        self.loginOrigin = loginOrigin
         self.completion = completion
         if let target = target {
             let temp = target.deletingPathExtension().appendingPathExtension("part")
@@ -318,13 +356,25 @@ private final class NasOfflineTransport: NSObject, URLSessionDataDelegate, @unch
             temporary = temp
         } else { temporary = nil; file = nil }
     }
-    static func start(_ request: URLRequest, target: URL?, completion: @escaping ([String: Any]?, String?, String?) -> Void) throws {
+    static func login(origin: URL, password: String, completion: @escaping ([String: Any]?, String?, String?) -> Void) throws {
+        guard let endpoint = URL(string: "/api/auth/login", relativeTo: origin)?.absoluteURL else {
+            completion(nil, "书库地址无效。", "400"); return
+        }
+        var request = URLRequest(url: endpoint)
+        request.httpMethod = "POST"
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["password": password])
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("NASReader", forHTTPHeaderField: "X-Requested-With")
+        try start(request, target: nil, loginOrigin: origin, completion: completion)
+    }
+    static func start(_ request: URLRequest, target: URL?, loginOrigin: URL? = nil, completion: @escaping ([String: Any]?, String?, String?) -> Void) throws {
         let isCover = request.url?.path.hasPrefix("/api/mobile/cover/") == true
         let coverRead = isCover && request.httpMethod == "GET"
-        let delegate = try NasOfflineTransport(target: target, completion: completion)
+        let delegate = try NasOfflineTransport(target: target, loginOrigin: loginOrigin, completion: completion)
         let config = URLSessionConfiguration.ephemeral
         config.timeoutIntervalForRequest = isCover ? (coverRead ? 4 : 25) : 10
-        config.timeoutIntervalForResource = isCover ? (coverRead ? 8 : 30) : (target == nil ? 120 : 900)
+        config.timeoutIntervalForResource = loginOrigin != nil ? 20 : isCover ? (coverRead ? 8 : 30) : (target == nil ? 120 : 900)
         config.httpShouldSetCookies = false
         config.httpCookieStorage = nil
         config.urlCredentialStorage = nil
@@ -339,12 +389,23 @@ private final class NasOfflineTransport: NSObject, URLSessionDataDelegate, @unch
     func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
                     completionHandler: @escaping (URLSession.ResponseDisposition) -> Void) {
         status = (response as? HTTPURLResponse)?.statusCode ?? 0
+        if status == 200, let origin = loginOrigin, let http = response as? HTTPURLResponse,
+           let header = http.value(forHTTPHeaderField: "Set-Cookie"),
+           !header.lowercased().contains("domain=") {
+            let candidates = HTTPCookie.cookies(withResponseHeaderFields: ["Set-Cookie": header], for: origin).filter {
+                $0.name == "reader_session" && $0.isHTTPOnly && $0.path == "/" &&
+                $0.domain.lowercased() == origin.host?.lowercased() &&
+                (!$0.isSecure || origin.scheme == "https") &&
+                $0.value.range(of: #"\A[A-Za-z0-9_-]{43}\z"#, options: .regularExpression) != nil
+            }
+            if candidates.count == 1 { loginCookie = candidates[0] }
+        }
         expected = response.expectedContentLength
         if expected > limit(dataTask) { exceeded = true; completionHandler(.cancel) }
         else { completionHandler(.allow) }
     }
     private func limit(_ task: URLSessionDataTask) -> Int64 {
-        if status != 200 { return 8192 }
+        if status != 200 || loginOrigin != nil { return 8192 }
         if task.originalRequest?.url?.path.hasPrefix("/api/mobile/cover/") == true { return 160_000 }
         return target == nil ? 48 * 1024 * 1024 : 300 * 1024 * 1024
     }
@@ -368,7 +429,11 @@ private final class NasOfflineTransport: NSObject, URLSessionDataDelegate, @unch
         } else if exceeded { completion(nil, "响应文件过大。", "413") }
         else if failedWrite { completion(nil, "暂时无法写入本机文件。", "storage") }
         else if error != nil { completion(nil, nil, nil) }
-        else if let target = target, let temporary = temporary {
+        else if loginOrigin != nil {
+            let obj = (try? JSONSerialization.jsonObject(with: buffer)) as? [String: Any]
+            if let cookie = loginCookie, obj?["ok"] as? Bool == true { completion(["cookie": cookie], nil, nil) }
+            else { completion(nil, "NAS 返回的登录会话不可用，请检查地址或 HTTPS 设置。", "502") }
+        } else if let target = target, let temporary = temporary {
             do {
                 guard received > 0, expected < 0 || expected == received else { throw CocoaError(.fileReadCorruptFile) }
                 try FileManager.default.moveItem(at: temporary, to: target)

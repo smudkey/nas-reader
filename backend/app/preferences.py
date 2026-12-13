@@ -10,7 +10,8 @@ def validated_preferences(value,strict=True):
         if key in ['tapToTurn','swipeToTurn','pdfCrop']:valid=type(item) is bool
         elif key=='theme':valid=item in ['light','warm','dark']
         elif key=='font':valid=item in ['serif','sans']
-        elif key=='readingColumns':valid=type(item) is int and item in [1,2]
+        elif key=='readingColumns':valid=item=='auto' or type(item) is int and item in [1,2]
+        elif key=='epubTypography':valid=item in ['publisher','custom']
         elif key=='pdfFit':valid=item in ['page','width']
         elif key=='textWidthMode':valid=item in ['auto','fixed','fill']
         elif key in ['fontSize','margin','textWidth','idle','lineHeight']:

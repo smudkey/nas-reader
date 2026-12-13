@@ -16,7 +16,8 @@ fieldset{margin:0;padding:0;border:0;min-width:0}legend,.settings-label{display:
 #reader-mode{margin-top:14px}#reader-mode legend{margin-bottom:2px}.settings-mode-row{display:flex;align-items:flex-start;gap:9px;min-height:48px;padding:7px 2px;cursor:pointer}.settings-mode-row+.settings-mode-row{border-top:1px solid var(--line)}
 .settings-mode-row strong,.settings-mode-row small{display:block}.settings-mode-row strong{font-size:.875rem;font-weight:650}.settings-mode-row small{font-size:.8125rem;color:var(--sub);margin-top:2px}
 .settings-mode-row input,.settings-choice input,.settings-check input{flex:none;width:17px;height:17px;margin:0;accent-color:var(--accent)}.settings-mode-row input,.settings-check input{margin-top:2px}
-#address{min-height:46px;width:100%;margin:0;border:1px solid #aebaca;border-radius:8px;background:#fff;color:var(--ink);padding:8px 10px}#address::placeholder{color:#5d6a80}#address[aria-invalid=true]{border-color:#b04a4d}
+#address,#nas-password{min-height:46px;width:100%;margin:0;border:1px solid #aebaca;border-radius:8px;background:#fff;color:var(--ink);padding:8px 10px}#address::placeholder{color:#5d6a80}#address[aria-invalid=true],#nas-password[aria-invalid=true]{border-color:#b04a4d}
+.nas-password-label{margin-top:5px}#password-hint{margin-bottom:10px}
 .settings-disclosure{margin:9px 0 0;border-top:1px solid var(--line);color:var(--sub);font-size:.8125rem}.settings-disclosure summary{display:list-item;cursor:pointer;min-height:44px;padding:12px 0 8px;color:#32568e;font-weight:650}
 .settings-check{display:flex;align-items:center;gap:8px;min-height:44px;padding:4px 0;color:var(--ink);font-size:.875rem;cursor:pointer}#connection-options[open]{margin-bottom:10px}
 .settings-actions{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin-top:3px}

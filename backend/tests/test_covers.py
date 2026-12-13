@@ -66,14 +66,13 @@ def worker(client):
 
 
 @pytest.mark.parametrize("spec", ["epub2", "epub3"])
-def test_worker_uses_only_declared_epub_cover_and_manual_reset_restores_it(library, spec):
+def test_import_uses_declared_epub_cover_immediately_and_manual_reset_restores_it(library, spec):
     original = epub(spec)
     book = upload(library, "cover.epub", original)
     bid = book["id"]
     path = f"/api/books/{bid}/cover"
-    assert book["cover"] == {"state": "pending"}
-    assert library.get(path).status_code == 404
-    assert worker(library)
+    assert book["cover"]["state"] == "ready"
+    assert not worker(library)
     metadata = library.get("/api/books").json()["books"][0]["cover"]
     assert metadata == {"state": "ready", "source": "epub", "revision": metadata["revision"]}
     first = library.get(path).raise_for_status()
@@ -94,9 +93,74 @@ def test_worker_uses_only_declared_epub_cover_and_manual_reset_restores_it(libra
 @pytest.mark.parametrize("spec", ["none", "remote"])
 def test_epub_without_an_embedded_cover_stays_missing_after_one_attempt(library, spec):
     book = upload(library, "no-cover.epub", epub(spec))
-    assert worker(library)
+    assert book["cover"] == {"state": "missing"}
     assert not worker(library)
     assert library.get("/api/books/" + book["id"]).json()["cover"] == {"state": "missing"}
+
+
+def test_uploaded_pdf_has_first_page_thumbnail_before_worker_runs(library, monkeypatch):
+    from app import covers
+
+    pdf = io.BytesIO()
+    writer = PdfWriter()
+    writer.add_blank_page(220, 320)
+    writer.write(pdf)
+    received = []
+
+    def render(path, page):
+        assert path.read_bytes() == pdf.getvalue()
+        received.append(page)
+        return image("red", "JPEG")
+
+    monkeypatch.setattr(covers, "render_pdf_page", render)
+    book = upload(library, "instant-cover.pdf", pdf.getvalue())
+    assert (book["cover"]["state"], book["cover"]["source"]) == ("ready", "pdf")
+    assert library.app.state.store.one("SELECT status FROM jobs")["status"] == "queued"
+    assert color(library.get(f"/api/books/{book['id']}/cover").raise_for_status().content)[0] > 240
+    upload(library, "duplicate.pdf", pdf.getvalue())
+    assert received == [1]
+
+
+def test_scan_saves_cover_before_finishing_its_scan_job(library, monkeypatch):
+    from app import covers
+    from app.worker import process_one
+
+    root = library.app.state.roots[0]
+    root.mkdir(exist_ok=True)
+    writer = PdfWriter()
+    writer.add_blank_page(220, 320)
+    writer.write(root / "scanned.pdf")
+    monkeypatch.setattr(covers, "render_pdf_page", lambda path, page: image("blue", "JPEG"))
+    directory = library.post("/api/directories", json={"path": str(root)}).raise_for_status().json()
+    library.post("/api/jobs", json={"type": "scan", "directory_id": directory["id"]}).raise_for_status()
+    assert process_one(library.app.state.store, library.app.state.roots)
+    book = library.get("/api/books").raise_for_status().json()["books"][0]
+    assert book["cover"]["state"] == "ready"
+    assert color(library.get(f"/api/books/{book['id']}/cover").raise_for_status().content)[2] > 240
+
+
+def test_legacy_pdf_failures_are_requeued_only_once(library, monkeypatch):
+    from app import covers
+    from app.storage import Store
+
+    monkeypatch.setattr(covers, "render_pdf_page", lambda path, page: image("blue", "JPEG"))
+    writer = PdfWriter()
+    writer.add_blank_page(220, 320)
+    pdf = io.BytesIO()
+    writer.write(pdf)
+    book = upload(library, "older.pdf", pdf.getvalue())
+    vid = book["versions"][0]["id"]
+    store = library.app.state.store
+    store.run("INSERT OR REPLACE INTO automatic_covers(version_id,retry_after) VALUES(?,NULL)", (vid,))
+    store.run("PRAGMA user_version=0")
+    assert library.get(f"/api/books/{book['id']}").json()["cover"] == {"state": "missing"}
+    Store(store.root)
+    assert library.get(f"/api/books/{book['id']}").json()["cover"] == {"state": "pending"}
+    assert worker(library)
+    assert color(library.get(f"/api/books/{book['id']}/cover").raise_for_status().content)[2] > 240
+    store.run("UPDATE automatic_covers SET jpeg=NULL,revision=NULL,retry_after=NULL WHERE version_id=?", (vid,))
+    Store(store.root)
+    assert not worker(library)
 
 
 def test_mobile_cover_writes_require_library_and_auth_and_read_is_bounded(library):
@@ -136,6 +200,12 @@ def test_pdf_page_must_belong_to_book_and_uses_verified_original(library, monkey
         pdf_writer.add_blank_page(220, 320)
     pdf_writer.write(pdf)
     original = pdf.getvalue()
+    pages = []
+    def renderer(source, page):
+        assert source.parent == library.app.state.store.root / "uploads" and source.read_bytes() == original
+        pages.append(page)
+        return image("red" if page == 1 else "blue", "JPEG")
+    monkeypatch.setattr(covers, "render_pdf_page", renderer)
     book = upload(library, "cover.pdf", original)
     other = upload(library, "other.txt", b"Other")
     version = book["versions"][0]
@@ -143,15 +213,7 @@ def test_pdf_page_must_belong_to_book_and_uses_verified_original(library, monkey
     derived_path = library.app.state.store.root / "derived" / "fake.pdf"
     derived_path.write_bytes(b"not the original")
     library.app.state.store.run("UPDATE versions SET derived=? WHERE id=?", (str(derived_path), version["id"]))
-    pages = []
-
-    def renderer(source, page):
-        assert source == original_path and source.read_bytes() == original
-        pages.append(page)
-        return image("red" if page == 1 else "blue", "JPEG")
-
-    monkeypatch.setattr(covers, "render_pdf_page", renderer)
-    assert worker(library) and pages == [1]
+    assert not worker(library) and pages == [1]
     path = f"/api/books/{book['id']}/cover"
     selection = {"action": "page", "version": version["id"], "page": 2}
     assert library.post(f"/api/books/{other['id']}/cover", json=selection).status_code == 404
@@ -189,6 +251,7 @@ def test_backfill_waits_for_jobs_and_keeps_removed_books_unprocessed(library):
 
     store, roots = library.app.state.store, library.app.state.roots
     book = upload(library, "privately retained.epub", epub("epub3"))
+    store.run("DELETE FROM automatic_covers WHERE version_id=?", (book["versions"][0]["id"],))
     assert not backfill_one(store, roots), "the import's layout job gets priority"
     library.post("/api/books/remove", json={"book_ids": [book["id"]]}).raise_for_status()
     assert not worker(library)
@@ -208,3 +271,118 @@ def test_manual_cover_survives_export_and_restore(library, tmp_path):
         other.post("/api/auth/setup", json={"token": code, "password": "secure-cover-password"}).raise_for_status()
         other.post("/api/restore", json=exported).raise_for_status()
         assert other.get(path).raise_for_status().content == library.get(path).content
+
+
+def test_automatic_cover_survives_upgrade_and_backup_without_original(library, tmp_path):
+    from app.main import create_app
+    from app.storage import Store
+
+    book = upload(library, "saved-cover.epub", epub("epub3"))
+    cover = f"/api/books/{book['id']}/cover"
+    original = library.get(cover).raise_for_status()
+    store = library.app.state.store
+    Path(book["versions"][0]["path"]).unlink()
+    Store(store.root)
+    assert library.get(cover).raise_for_status().content == original.content
+    snapshot = library.get("/api/backup").raise_for_status().json()
+    assert len(snapshot["tables"]["automatic_covers"]) == 1
+    with TestClient(create_app(tmp_path / "restored-auto", [], False), headers={"X-Requested-With": "NASReader"}) as other:
+        token = (other.app.state.store.root / "setup-token.txt").read_text().strip()
+        other.post("/api/auth/setup", json={"token": token, "password": "secure-cover-password"}).raise_for_status()
+        other.post("/api/restore", json=snapshot).raise_for_status()
+        restored = other.get(cover).raise_for_status()
+        assert restored.content == original.content and restored.headers["etag"] == original.headers["etag"]
+
+
+def test_upgrade_requeues_old_deferred_pdf_without_touching_ready_cover(library, monkeypatch):
+    import time
+    from app import covers
+    from app.storage import Store
+
+    ready = upload(library, "known.epub", epub("epub3"))
+    writer = PdfWriter()
+    writer.add_blank_page(220, 320)
+    pdf = io.BytesIO()
+    writer.write(pdf)
+    monkeypatch.setattr(covers, "render_pdf_page", lambda path, page: image("blue", "JPEG"))
+    book = upload(library, "recover.pdf", pdf.getvalue())
+    store = library.app.state.store
+    store.run("UPDATE automatic_covers SET jpeg=NULL,revision=NULL,retry_after=? WHERE version_id=?",
+              (int(time.time()) + 21600, book["versions"][0]["id"]))
+    store.run("PRAGMA user_version=1")
+    assert library.get(f"/api/books/{book['id']}").json()["cover"] == {"state": "missing"}
+    Store(store.root)
+    assert library.get(f"/api/books/{book['id']}").json()["cover"] == {"state": "pending"}
+    assert library.get(f"/api/books/{ready['id']}").json()["cover"] == ready["cover"]
+    assert worker(library)
+    assert color(library.get(f"/api/books/{book['id']}/cover").raise_for_status().content)[2] > 240
+
+
+def test_scan_reuses_pending_scope_and_reports_per_file_outcomes(library, monkeypatch):
+    from app import library as files
+    from app.worker import process_one
+
+    root = library.app.state.roots[0]
+    root.mkdir(exist_ok=True)
+    (root / "existing.txt").write_text("Already indexed", encoding="utf-8")
+    (root / "new.txt").write_text("New text", encoding="utf-8")
+    (root / "unreadable.txt").write_text("Could disappear", encoding="utf-8")
+    upload(library, "same.txt", b"Already indexed")
+    original = files.sha
+    def sha(path):
+        if Path(path).name == "unreadable.txt":
+            raise PermissionError("test file went away")
+        return original(path)
+    monkeypatch.setattr(files, "sha", sha)
+    directory = library.post("/api/directories", json={"path": str(root)}).raise_for_status().json()
+    payload = {"type": "scan", "directory_id": directory["id"]}
+    first = library.post("/api/jobs", json=payload).raise_for_status().json()
+    duplicate = library.post("/api/jobs", json=payload).raise_for_status().json()
+    assert first["id"] == duplicate["id"] and duplicate["reused"]
+    assert process_one(library.app.state.store, library.app.state.roots)
+    job = library.get("/api/jobs/center").raise_for_status().json()["latest_scan"]
+    assert (job["status"], job["progress"], job["total"]) == ("done", 3, 3)
+    assert {k:job["result"][k] for k in ("added", "unchanged", "failed", "phase")} == {
+        "added": 1, "unchanged": 1, "failed": 1, "phase": "finished"}
+    assert job["result"]["issues"][0]["file"] == "unreadable.txt"
+
+
+def test_cover_recovery_only_extracts_missing_books(library, monkeypatch):
+    from app import covers
+    from app.worker import process_one
+
+    def make_pdf(width):
+        output = io.BytesIO()
+        writer = PdfWriter()
+        writer.add_blank_page(width, 320)
+        writer.write(output)
+        return output.getvalue()
+
+    monkeypatch.setattr(covers, "render_pdf_page", lambda source, page: image("blue", "JPEG"))
+    ready = upload(library, "saved.pdf", make_pdf(220))
+    missing = upload(library, "missing.pdf", make_pdf(230))
+    chosen = upload(library, "manual.pdf", make_pdf(240))
+    library.post(f"/api/books/{chosen['id']}/cover", json={
+        "action": "upload", "image": base64.b64encode(image("red")).decode(),
+    }).raise_for_status()
+    store = library.app.state.store
+    for book in (missing, chosen):
+        store.run("UPDATE automatic_covers SET jpeg=NULL,revision=NULL,retry_after=9999999999 WHERE version_id=?",
+                  (book["versions"][0]["id"],))
+    while process_one(store, library.app.state.roots):
+        pass
+    filenames = []
+    def render(source, page):
+        filenames.append(str(source))
+        return image("green", "JPEG")
+    monkeypatch.setattr(covers, "render_pdf_page", render)
+    before = len(store.rows("SELECT id FROM jobs WHERE type='layout'"))
+    first = library.post("/api/jobs", json={"type": "covers"}).raise_for_status().json()
+    assert library.post("/api/jobs", json={"type": "covers"}).json() == {"id":first["id"], "reused":True}
+    assert process_one(store, library.app.state.roots)
+    assert filenames == [missing["versions"][0]["path"]]
+    task = library.get("/api/jobs/center").raise_for_status().json()["latest_cover"]
+    assert (task["status"], task["progress"], task["total"], task["result"]["added"]) == ("done", 1, 1, 1)
+    assert len(store.rows("SELECT id FROM jobs WHERE type='layout'")) == before
+    assert library.get(f"/api/books/{ready['id']}").json()["cover"] == ready["cover"]
+    assert library.get(f"/api/books/{chosen['id']}").json()["cover"]["source"] == "upload"

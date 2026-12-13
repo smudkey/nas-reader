@@ -14,7 +14,7 @@ import TextPages,{type TextAnchor,type TextLocation,type TextPagesHandle} from '
 import {buildTextStructure,type TextOutlineItem} from './textStructure';
 import ReaderNavigator,{type ReaderNavTab} from './ReaderNavigator';
 import {findReaderMatches,type TextMatch,type EpubMatch} from './readerSearch';
-import {wideReadingWidth} from './readerSpread';
+import {adaptiveColumns,adaptivePaperWidth,type EpubLayout,type ReaderColumns} from './readerLayout';
 import {useReaderSpeech} from './readerSpeech';
 import type {SpeakReadingChunk} from './readingSpeechSession';
 import type {ListReadingVoices} from './readingVoices';
@@ -28,7 +28,8 @@ import './reader.css';
 
 const PdfPage=lazy(()=>import('./PdfPage'));
 const EpubPage=lazy(()=>import('./EpubPage'));
-const defaults:Preferences={fontSize:20,lineHeight:1.9,margin:36,theme:'light',font:'serif',idle:5,tapToTurn:true,swipeToTurn:true,textWidth:TEXT_WIDTH_DEFAULT,textWidthMode:'auto',readingColumns:1,pdfFit:'width',pdfCrop:false};
+const defaults:Preferences={fontSize:20,lineHeight:1.9,margin:36,theme:'light',font:'serif',idle:5,tapToTurn:true,swipeToTurn:true,textWidth:TEXT_WIDTH_DEFAULT,textWidthMode:'auto',readingColumns:'auto',epubTypography:'publisher',pdfFit:'width',pdfCrop:false};
+const layoutChoices=[['auto','自动'],[1,'单栏'],[2,'双栏']] as const;
 const mobileReaderQuery='(max-width:760px), (pointer:coarse)';
 const mobileImmersiveKey='nas-reader:mobile-immersive';
 type SelectionData={quote:string;anchor:any};
@@ -48,6 +49,8 @@ export default function Reader({book,versionId,onExit,onChange,shelfReading,tran
  const [panel,setPanel]=useState('');
  const [navTab,setNavTab]=useState<ReaderNavTab>('toc');
  const [stageWidth,setStageWidth]=useState(0);
+ const [epubLayout,setEpubLayout]=useState<EpubLayout>('reflow');
+ const [epubSpread,setEpubSpread]=useState(false);
  const speech=useReaderSpeech(()=>advanceSpokenPage(),panel==='listen',speakNativeChunk,listNativeVoices);
  const [notes,setNotes]=useState<Note[]>([]);
  const [prefs,setPrefs]=useState<Preferences>(defaults);
@@ -145,7 +148,6 @@ export default function Reader({book,versionId,onExit,onChange,shelfReading,tran
  const isText=!!content&&!isEpub&&!(isPdf&&mode==='original');
  const searchBlocks=useMemo(()=>!isEpub&&hasQuery&&content?buildTextStructure(content.sections,book.title,content.version.format).blocks:[],[isEpub,hasQuery,content,book.title]);
  const textMatches=useMemo(()=>findReaderMatches(searchBlocks,searchQuery),[searchBlocks,searchQuery]);
- const spread=prefs.readingColumns===2&&(prefs.textWidthMode!=='fixed'||maximized);
  useEffect(()=>{
   if(!loaded||!viewport.current)return;
   const element=viewport.current;
@@ -583,7 +585,11 @@ export default function Reader({book,versionId,onExit,onChange,shelfReading,tran
   const next={...previous,...change};current.current.prefs=next;setPrefs(next);
   preferencesSave.current!.submit(change);
  };
- const changeTextSize=(direction:number)=>savePrefs({fontSize:textSize((current.current.prefs.fontSize||TEXT_SIZE_DEFAULT)+direction*2)});
+ const changeTextSize=(direction:number)=>{
+  if(isEpub&&epubLayout==='fixed')return;
+  const size=isEpub&&prefs.epubTypography!=='custom'?TEXT_SIZE_DEFAULT:current.current.prefs.fontSize??TEXT_SIZE_DEFAULT;
+  savePrefs({fontSize:textSize(size+direction*2),...(isEpub?{epubTypography:'custom' as const}:{})});
+ };
  const openOcr=()=>{setOcrError('');setOcrReady(null);setOcrDialog(true);};
  const changeMode=(next:string)=>{
   awaitingText.current=null;
@@ -649,18 +655,30 @@ export default function Reader({book,versionId,onExit,onChange,shelfReading,tran
  const previousDisabled=isText?textLocation.canPrevious!==undefined?!textLocation.canPrevious:textLocation.page===0:!isEpub&&section===0;
  const nextDisabled=isText?textLocation.canNext!==undefined?!textLocation.canNext:textLocation.page===textLocation.pages-1:!isEpub&&section===count-1;
  const modes=isPdf?[['original','原页'],['text','文字重排']]:content.version.format==='epub'?[['epub','原书排版'],['text','纯文字']]:[];
- const wideSpread=spread&&wideReadingWidth(stageWidth,prefs.fontSize,prefs.margin);
- const paperWidth=readingPaperWidth(prefs,{viewportFit:mobile||maximized||wideSpread,followSize:!offline});
- const epubColumns=wideSpread?2:1;
+ const pdfOriginal=!!isPdf&&mode==='original';
+ const epubFixed=isEpub&&epubLayout==='fixed';
+ const publisherText=isEpub&&prefs.epubTypography!=='custom';
+ const adjustable=!pdfOriginal&&!epubFixed;
+ const columnChoice=prefs.readingColumns??'auto';
+ const layoutFont=publisherText?TEXT_SIZE_DEFAULT:prefs.fontSize??TEXT_SIZE_DEFAULT;
+ const fixedWidth=prefs.textWidthMode==='fixed';
+ const fullPaper=maximized||prefs.textWidthMode==='fill';
+ const leafWidth=readingPaperWidth({...prefs,fontSize:layoutFont},{viewportFit:fullPaper});
+ const columns=adaptiveColumns({width:stageWidth,preference:columnChoice,layout:isEpub?epubLayout:'reflow',fontSize:layoutFont,margin:prefs.margin,
+  fixedLeafWidth:fixedWidth&&!fullPaper?leafWidth??undefined:undefined});
+ const paperWidth=epubFixed?null:adaptivePaperWidth({width:stageWidth,columns,fontSize:layoutFont,mobile:stageWidth<=760,
+  mode:fullPaper?'fill':prefs.textWidthMode,leafWidth});
+ const dual=columns===2&&(isEpub?epubSpread:!textLocation.singleLeaf);
+ const columnLabel=dual?'双栏':'单栏';
+ const chooseColumns=(choice:ReaderColumns)=>savePrefs({readingColumns:choice});
  const navEntries=panel!=='navigate'?[]:directory.length?directory.map((item,index)=>({key:item.section+':'+item.paragraph+':'+index,label:item.label,level:item.level,active:index===activeDirectory,open:()=>goDirectory(item)})):
   content.sections.map(item=>({key:String(item.n),label:item.title,level:1,active:item.n===section,open:()=>{goSection(item.n);if(mobile||innerWidth<1000)setPanel('');}}));
  const navMatches=panel!=='navigate'?[]:isEpub?epubMatches.map(item=>({...item,key:item.cfi})):textMatches.map(item=>({...item,key:item.section+':'+item.paragraph+':'+item.offset,label:isPdf?'原第 '+(item.section+1)+' 页':content.sections[item.section]?.title||'正文'}));
- const widthChoice=offline||mobile||prefs.textWidthMode==='fixed'?String(prefs.textWidth??TEXT_WIDTH_DEFAULT):prefs.textWidthMode??'auto';
+ const widthChoice=fixedWidth?String(prefs.textWidth??TEXT_WIDTH_DEFAULT):prefs.textWidthMode??'auto';
  const changeWidth=(choice:string)=>{
-  if(offline||mobile){savePrefs({textWidth:+choice});return;}
   if(choice==='auto'){savePrefs({textWidthMode:'auto',textWidth:TEXT_WIDTH_DEFAULT});return;}
   if(choice==='fill'){savePrefs({textWidthMode:'fill'});return;}
-  savePrefs({textWidthMode:'fixed',textWidth:+choice,readingColumns:1});
+  savePrefs({textWidthMode:'fixed',textWidth:+choice});
  };
  const style={'--reading-size':prefs.fontSize+'px','--reading-line':prefs.lineHeight,'--reading-margin':prefs.margin+'px','--reading-measure':paperWidth===null?'100%':paperWidth+'px','--reading-font':prefs.font==='sans'?'var(--ui-font)':'"Noto Serif SC",SimSun,serif'} as CSSProperties;
  return <div ref={readerRoot} className={`reader reader-refined theme-${prefs.theme}${panel?' has-panel':''}${focusReading?' is-immersive':''}${mobile?' is-mobile-reader':''}${chromeShown?' chrome-visible':' chrome-hidden'}${maximized?' is-maximized':''}`} style={style}>
@@ -671,7 +689,9 @@ export default function Reader({book,versionId,onExit,onChange,shelfReading,tran
    <nav className="reader-actions" aria-label="阅读操作"><IconButton label="阅读导航" onClick={()=>toggle('navigate')} active={panel==='navigate'}><List size={20}/></IconButton><IconButton label="添加书签" onClick={()=>run(bookmark())}><Bookmark size={20}/></IconButton>{searchHome&&<IconButton label="返回原阅读位置" onClick={returnToReading}><RotateCcw size={19}/></IconButton>}<IconButton label="本地朗读" onClick={()=>toggle('listen')} active={panel==='listen'||speech.phase!=='idle'}><Volume2 size={20}/></IconButton><IconButton label="排版与背景" onClick={()=>toggle('settings')} active={panel==='settings'}><Settings size={20}/></IconButton></nav>
    <div className="reader-view-actions"><ShelfReadingFinish book={book} shelf={shelfReading} leave={leave} finished={finished} onMarked={markFinished} saveFinished={offline?()=>persistPosition(true,true):undefined}/><IconButton label={maximized?'还原阅读窗口':'最大化阅读窗口'} onClick={()=>run(toggleFullscreen())} active={maximized}>{maximized?<Minimize2 size={19}/>:<Maximize2 size={19}/>}</IconButton><button type="button" className={'icon-button'+(immersive?' active':'')} aria-label={immersive?'退出沉浸阅读':'沉浸阅读'} title={immersive?'退出沉浸阅读':'沉浸阅读'} aria-pressed={immersive} onClick={toggleImmersive}><Focus size={20}/></button></div>
   </header>
-  {!(isPdf&&mode==='original')&&<div className="reader-scale-bar" role="group" aria-label="文字缩放" onFocusCapture={()=>setChromeVisible(true)}><span className="reader-scale-label">文字缩放</span><button aria-label="缩小文字" title="缩小文字" disabled={(prefs.fontSize||20)<=TEXT_SIZE_MIN} onClick={()=>changeTextSize(-1)}>−</button><output className="reader-scale-value" aria-label="文字缩放比例" aria-live="polite">{Math.round((prefs.fontSize||20)/TEXT_SIZE_DEFAULT*100)}%</output><button aria-label="放大文字" title="放大文字" disabled={(prefs.fontSize||20)>=TEXT_SIZE_MAX} onClick={()=>changeTextSize(1)}>+</button><button className="reader-scale-reset" aria-label="恢复默认文字大小" disabled={prefs.fontSize===TEXT_SIZE_DEFAULT} onClick={()=>savePrefs({fontSize:TEXT_SIZE_DEFAULT})}>恢复 100%</button><span className="reader-scale-pixels">{prefs.fontSize}px</span>
+  {adjustable&&<div className="reader-scale-bar" onFocusCapture={()=>setChromeVisible(true)}>
+   <div className="reader-scale-controls" role="group" aria-label="文字缩放"><span className="reader-scale-label">文字缩放</span><button aria-label="缩小文字" title="缩小文字" disabled={layoutFont<=TEXT_SIZE_MIN} onClick={()=>changeTextSize(-1)}>−</button><output className="reader-scale-value" aria-label="文字缩放比例" aria-live="polite">{publisherText?'原书':Math.round(layoutFont/TEXT_SIZE_DEFAULT*100)+'%'}</output><button aria-label="放大文字" title="放大文字" disabled={layoutFont>=TEXT_SIZE_MAX} onClick={()=>changeTextSize(1)}>+</button><button className="reader-scale-reset" aria-label={isEpub?'恢复原书字号':'恢复默认文字大小'} disabled={isEpub?publisherText:layoutFont===TEXT_SIZE_DEFAULT} onClick={()=>savePrefs(isEpub?{epubTypography:'publisher'}:{fontSize:TEXT_SIZE_DEFAULT})}>{isEpub?'原书字号':'恢复 100%'}</button></div>
+   {(!isEpub||epubLayout==='reflow')&&<select className="reader-spread-select" aria-label="宽屏排版" value={columnChoice} onChange={event=>chooseColumns(event.target.value==='auto'?'auto':event.target.value==='2'?2:1)}>{layoutChoices.map(([value,label])=><option key={value} value={value}>{value==='auto'?'自动 · '+columnLabel:value===2&&columns===1?'双栏 · 暂用单栏':label}</option>)}</select>}
    {isText&&(isPdf||content.version.format==='epub')&&<button type="button" className="reader-original-figures"
     aria-label={isPdf?'查看原页图表':'查看 EPUB 原书图表'} title={isPdf?'查看原页图表':'查看 EPUB 原书图表'}
     onClick={()=>{if(isPdf){setPreviewZoom(1);setOriginalPreview(Math.max(1,Math.min(count,textLocation.anchor.section+1)));}else changeMode('epub');}}>
@@ -680,12 +700,12 @@ export default function Reader({book,versionId,onExit,onChange,shelfReading,tran
   {isPdf&&mode==='original'&&<div className="pdf-toolbar" role="group" aria-label="PDF 原页工具" onFocusCapture={()=>setChromeVisible(true)}><button aria-pressed={(prefs.pdfFit??'width')==='width'} onClick={()=>{savePrefs({pdfFit:'width'});setZoom(1);}}>适宽</button><button aria-pressed={prefs.pdfFit==='page'} onClick={()=>{savePrefs({pdfFit:'page'});setZoom(1);}}>整页</button><button aria-pressed={!!prefs.pdfCrop} onClick={()=>savePrefs({pdfCrop:!prefs.pdfCrop})}>裁白边</button><button aria-label="缩小" onClick={()=>setZoom(value=>Math.max(.5,value-.1))}>−</button><span>{Math.round(zoom*100)}%</span><button aria-label="放大" onClick={()=>setZoom(value=>Math.min(3,value+.1))}>+</button><span className="pdf-tool-divider"/><button className={region?'selected':''} onClick={()=>setRegion(!region)}><ScanLine size={16}/>{region?'退出框选':'区域笔记'}</button>{(localOcr||!offline&&!canText)&&<button onClick={openOcr}>识别文字</button>}</div>}
   <div className="reader-body">
    {panel==='navigate'&&<ReaderNavigator tab={navTab} onTab={setNavTab} onClose={()=>setPanel('')} entries={navEntries} query={query} onQuery={clearHit} results={navMatches} activeIndex={activeMatch} searching={searching} searchError={searchError} onMatch={jumpMatch} canReturn={!!searchHome} onReturn={returnToReading} notes={notes} onAddNote={()=>setEditor({kind:'book',quote:'',anchor:{}})} onJump={jump} onEdit={note=>offline?setEditor({kind:note.kind,quote:note.quote,anchor:note.anchor,editId:note.id,draft:note.note}):go('/notes?note='+note.id)}/>}
-   <div className="reading-stage">
-      <main ref={viewport} className={'reading-viewport '+(isText?'is-text-pages':isPdf&&mode==='original'?'is-pdf'+(zoom>1?' can-pan':''):'')} aria-label="阅读正文" tabIndex={0} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={event=>gesture.current.cancel('pointer',event.pointerId)} onClick={nativeClick} onScroll={queueSave}>
+   <div className="reading-stage" data-layout={adjustable?(dual?'spread':'single'):undefined}>
+      <main ref={viewport} className={'reading-viewport '+(isText?'is-text-pages':isEpub?'is-epub':isPdf?'is-pdf'+(zoom>1?' can-pan':''):'')} aria-label="阅读正文" tabIndex={0} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={event=>gesture.current.cancel('pointer',event.pointerId)} onClick={nativeClick} onScroll={queueSave}>
      {content.version.error&&<p className="error">{content.version.error}；可尝试阅读原页。</p>}
-      {isEpub?<Suspense fallback={<Loading/>}><EpubPage ref={epub} paperWidth={paperWidth} versionId={versionId} localFile={localFile} section={section} target={epubTarget} prefs={prefs} columns={epubColumns} notes={pageNotes} canSwipe={canSwipe} onSelection={(quote,anchor,clear)=>showPassage({quote,anchor},clear)} onBlankTap={()=>setSelection(null)} onLocation={(index,cfi,progress,toc,atEnd)=>{setEpubAtEnd(atEnd);setEpubScreen(cfi||String(index));setSection(index);setEpubToc(toc);epubCfi.current=cfi;epubSection.current=index;if(progress!==undefined)setEpubFraction(progress);lastActivity.current=Date.now();queueSave();}} onInteraction={()=>{lastActivity.current=Date.now();}} onGesture={handleGesture} onKey={event=>actions.current.shortcut(event)}/></Suspense>:isPdf&&mode==='original'?<>
+      {isEpub?<Suspense fallback={<Loading/>}><EpubPage key={versionId} ref={epub} paperWidth={paperWidth} versionId={versionId} localFile={localFile} section={section} target={epubTarget} prefs={prefs} columns={columns} onLayout={setEpubLayout} onSpread={setEpubSpread} notes={pageNotes} canSwipe={canSwipe} onSelection={(quote,anchor,clear)=>showPassage({quote,anchor},clear)} onBlankTap={()=>setSelection(null)} onLocation={({index,visibleCfi,resumeCfi,fraction,toc,atEnd})=>{setEpubAtEnd(atEnd);setEpubScreen(visibleCfi||String(index));setSection(index);setEpubToc(toc);epubCfi.current=resumeCfi;epubSection.current=index;if(fraction!==undefined)setEpubFraction(fraction);lastActivity.current=Date.now();queueSave();}} onInteraction={()=>{lastActivity.current=Date.now();}} onGesture={handleGesture} onKey={event=>actions.current.shortcut(event)}/></Suspense>:isPdf&&mode==='original'?<>
       <Suspense fallback={<Loading/>}><PdfPage versionId={versionId} localFile={localFile} page={section+1} zoom={zoom} fit={prefs.pdfFit} crop={prefs.pdfCrop} region={region} notes={pageNotes} onReady={()=>requestAnimationFrame(()=>{restorePosition();setRenderedPdf({section,zoom});})} onRegion={rect=>{setRegion(false);setEditor({kind:'region',quote:'原第 '+(section+1)+' 页区域',anchor:{section,rect}});}}/></Suspense>
-     </>:<TextPages ref={textPages} format={content.version.format} outline={content.outline} onOutline={setTextOutline} sections={content.sections} title={book.title} pdf={!!isPdf} prefs={prefs} notes={pageNotes} search={textHit} allowSpread={wideSpread} initial={textTarget.current} suspended={mobile&&pageEditing} indexStore={indexStore} onIndexProgress={setLayoutPercent} onLocation={location=>{textTarget.current=location.anchor;setTextLocation(location);setSection(location.anchor.section);restore.current=null;queueSave();}}/>}
+     </>:<TextPages ref={textPages} format={content.version.format} outline={content.outline} onOutline={setTextOutline} sections={content.sections} title={book.title} pdf={!!isPdf} prefs={prefs} notes={pageNotes} search={textHit} allowSpread={columns===2} initial={textTarget.current} suspended={mobile&&pageEditing} indexStore={indexStore} onIndexProgress={setLayoutPercent} onLocation={location=>{textTarget.current=location.anchor;setTextLocation(location);setSection(location.anchor.section);restore.current=null;queueSave();}}/>}
     </main>
     {speech.follow&&speech.focus&&speech.focus.key===surfaceKey&&<SpeechFocusHighlight focus={speech.focus} paused={speech.phase==='paused'} surface={getSpeechSurface}/>}
     {!region&&!panel&&!selection&&<><button className="reader-edge reader-edge-previous" aria-label="向前翻页" disabled={previousDisabled} onClick={()=>turn(-1)}><ChevronLeft size={22}/></button><button className="reader-edge reader-edge-next" aria-label="向后翻页" disabled={nextDisabled} onClick={()=>turn(1)}><ChevronRight size={22}/></button></>}
@@ -694,15 +714,15 @@ export default function Reader({book,versionId,onExit,onChange,shelfReading,tran
    {panel==='settings'&&<aside className="reader-panel settings-panel" aria-label="阅读设置"><div className="section-heading"><h2>排版与背景</h2><IconButton label="关闭设置" onClick={()=>setPanel('')}><X size={18}/></IconButton></div>
     <fieldset className="reader-layout-picker">
      <legend>宽屏排版</legend>
-     {isPdf&&mode==='original'?<>
-      <p>PDF 原页保留原本页面。双栏适用于文字重排。</p>
+     {pdfOriginal?<>
+      <p>PDF 原页按原版阅读。切换到文字重排后，可根据屏幕宽度切换单双栏。</p>
       <button type="button" onClick={()=>changeMode('text')}>切换到文字重排</button>
-     </>:<>
+     </>:isEpub&&epubLayout!=='reflow'?<p>{epubFixed?'这本书采用固定版式，保留原书的版面和比例。':'这一章采用竖排，以单页保留原书的文字方向。'}</p>:<>
       <div className="reader-layout-choices">
-       {([1,2] as const).map(columns=><label key={columns}><input type="radio" name="reader-layout-columns" value={columns} checked={(prefs.readingColumns??1)===columns}
-        onChange={()=>savePrefs({readingColumns:columns,...(columns===2&&prefs.textWidthMode==='fixed'?{textWidthMode:'auto' as const}:{})})}/><span>{columns===1?'单栏':'双栏'}</span></label>)}
+       {layoutChoices.map(([value,label])=><label key={value}><input type="radio" name="reader-layout-columns" value={value} checked={columnChoice===value}
+        onChange={()=>chooseColumns(value)}/><span>{label}</span></label>)}
       </div>
-      <p>{!wideReadingWidth(stageWidth,prefs.fontSize,prefs.margin)?'当前阅读区较窄，先以单栏显示；空间足够时会自动使用已选的双栏。':'双栏按屏翻页；如遇固定版式 EPUB，仍使用原书排版。'}</p>
+      <p>{columnChoice===2&&columns===1?'当前正文宽度不足，暂用单栏。阅读区变宽后会恢复双栏。':columns===2&&!dual?'本屏只有一页，已居中显示。':'当前显示'+columnLabel+'。自动模式按正文区宽度、字号和页边距选择版式。'}</p>
      </>}
     </fieldset>
     <label className="reader-toggle reader-keep-screen">
@@ -711,14 +731,16 @@ export default function Reader({book,versionId,onExit,onChange,shelfReading,tran
     {!wakeSupported?<p className="muted fine reader-wake-help">当前浏览器不支持常亮，可试用手机 App 或通过 HTTPS 打开。</p>:
      keepReadingAwake&&<p className="muted fine reader-wake-help" role="status">{awake?'仅在前台阅读时保持常亮。':'正在申请常亮，系统可能限制此功能。'}</p>}
     <fieldset className="reader-theme-picker"><legend>书页背景</legend>{[['light','浅色'],['warm','暖纸'],['dark','夜间']].map(([value,label])=><button key={value} className={'theme-swatch swatch-'+value+(prefs.theme===value?' active':'')} aria-pressed={prefs.theme===value} onClick={()=>savePrefs({theme:value})}><span>{prefs.theme===value?<Check size={18}/>:<BookOpen size={18}/>}</span>{label}</button>)}</fieldset>
-    {mode!=='original'||!isPdf?<><label>字体<select value={prefs.font} onChange={event=>savePrefs({font:event.target.value})}><option value="serif">宋体</option><option value="sans">无衬线</option></select></label><label>字号 <span>{prefs.fontSize}px</span><input aria-label="正文字号" type="range" min={TEXT_SIZE_MIN} max={TEXT_SIZE_MAX} value={prefs.fontSize} onChange={event=>savePrefs({fontSize:+event.target.value})}/></label><label>行距 <span>{prefs.lineHeight}</span><input aria-label="正文行距" type="range" min="1.3" max="2.4" step="0.1" value={prefs.lineHeight} onChange={event=>savePrefs({lineHeight:+event.target.value})}/></label><label>页边距 <span>{prefs.margin}px</span><input aria-label="正文页边距" type="range" min="16" max="80" value={prefs.margin} onChange={event=>savePrefs({margin:+event.target.value})}/></label>{!mobile&&<label>阅读宽度<select aria-label="阅读宽度" value={widthChoice} onChange={event=>changeWidth(event.target.value)}>
-     {!offline&&<option value="auto">随字号（默认）</option>}
-     {![640,800,1040].includes(prefs.textWidth??TEXT_WIDTH_DEFAULT)&&(offline||prefs.textWidthMode==='fixed')&&<option value={prefs.textWidth}>固定 · {prefs.textWidth}px</option>}
+    {isEpub&&!epubFixed&&<label>EPUB 正文样式<select aria-label="EPUB 正文样式" value={prefs.epubTypography??'publisher'} onChange={event=>savePrefs({epubTypography:event.target.value==='custom'?'custom':'publisher'})}><option value="publisher">原书样式</option><option value="custom">自定义文字</option></select>{publisherText&&<small>保留原书的字体、字号和行距。可切换到自定义文字应用夜间配色。</small>}</label>}
+    {adjustable&&!publisherText&&<><label>字体<select value={prefs.font} onChange={event=>savePrefs({font:event.target.value})}><option value="serif">宋体</option><option value="sans">无衬线</option></select></label><label>字号 <span>{prefs.fontSize}px</span><input aria-label="正文字号" type="range" min={TEXT_SIZE_MIN} max={TEXT_SIZE_MAX} value={prefs.fontSize} onChange={event=>savePrefs({fontSize:+event.target.value})}/></label><label>行距 <span>{prefs.lineHeight}</span><input aria-label="正文行距" type="range" min="1.3" max="2.4" step="0.1" value={prefs.lineHeight} onChange={event=>savePrefs({lineHeight:+event.target.value})}/></label></>}
+    {adjustable&&<><label>页边距 <span>{prefs.margin}px</span><input aria-label="正文页边距" type="range" min="16" max="80" value={prefs.margin} onChange={event=>savePrefs({margin:+event.target.value})}/></label>{stageWidth>760&&<label>阅读宽度<select aria-label="阅读宽度" value={widthChoice} onChange={event=>changeWidth(event.target.value)}>
+     <option value="auto">自适应（默认）</option>
+     {![640,800,1040].includes(prefs.textWidth??TEXT_WIDTH_DEFAULT)&&fixedWidth&&<option value={prefs.textWidth}>固定 · {prefs.textWidth}px</option>}
      <option value="640">紧凑 · 640px</option><option value="800">舒适 · 800px</option><option value="1040">宽屏 · 1040px</option>
-     {!offline&&<option value="fill">铺满阅读区</option>}
-    </select>{!offline&&<small>放大文字时，正文栏会随字号扩展，最多占满可用空间。</small>}</label>}</>:<p className="muted fine">原页使用缩放；切换文字重排后可调整字体与行距。</p>}
+     <option value="fill">铺满阅读区</option>
+    </select><small>固定宽度按每页计算，仍受阅读区宽度限制。</small></label>}</>}
     <label className="reader-toggle"><span>点击左右两侧翻页</span><input type="checkbox" checked={prefs.tapToTurn!==false} onChange={event=>savePrefs({tapToTurn:event.target.checked})}/></label><label className="reader-toggle"><span>左右滑动翻页</span><input type="checkbox" checked={prefs.swipeToTurn!==false} onChange={event=>savePrefs({swipeToTurn:event.target.checked})}/></label><label>静读计时暂停<select value={prefs.idle} onChange={event=>savePrefs({idle:+event.target.value})}><option value="2">2 分钟无操作</option><option value="5">5 分钟无操作</option><option value="10">10 分钟无操作</option></select></label>
-    <details className="reader-shortcuts"><summary>阅读操作与快捷键</summary><p>每屏一页，点击两侧或左右滑动翻页；全屏和沉浸时点击中间显示工具栏。选文、长按、双指缩放不会触发翻页，PDF 原页放大后优先平移。</p><dl><dt>上一屏 / 下一屏</dt><dd>← / → 或 Page Up / Down</dd><dt>下一屏 / 上一屏</dt><dd>空格 / Shift + 空格</dd><dt>最大化 / 沉浸</dt><dd>F / I</dd><dt>退出面板或沉浸</dt><dd>Esc</dd></dl></details>
+    <details className="reader-shortcuts"><summary>阅读操作与快捷键</summary><p>每次翻动一屏，点击两侧或左右滑动翻页；全屏和沉浸时点击中间显示工具栏。选文、长按、双指缩放不会触发翻页，PDF 原页放大后优先平移。</p><dl><dt>上一屏 / 下一屏</dt><dd>← / → 或 Page Up / Down</dd><dt>下一屏 / 上一屏</dt><dd>空格 / Shift + 空格</dd><dt>最大化 / 沉浸</dt><dd>F / I</dd><dt>退出面板或沉浸</dt><dd>Esc</dd></dl></details>
     <button onClick={()=>go('/book/'+book.id)}>本书资料与阅读统计</button><button className="text-button" onClick={()=>savePrefs(defaults)}>恢复默认设置</button>
    </aside>}
   </div>

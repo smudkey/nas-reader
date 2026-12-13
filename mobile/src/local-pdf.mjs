@@ -1,9 +1,7 @@
-import * as pdfjs from 'pdfjs-dist';
-import workerPath from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import {loadPdf,pdfjs} from '@reader/pdfEngine.ts';
 import {choosePdfPath,hasReliableText,pdfPaintEvidence} from './pdf-page-policy.mjs';
-pdfjs.GlobalWorkerOptions.workerSrc=workerPath;
 export function openPdf(url){
- return pdfjs.getDocument({url,enableXfa:false});
+ return loadPdf(url,{local:true});
 }
 export async function inspectPdfPage(page){
  let native='';

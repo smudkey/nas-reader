@@ -1,11 +1,13 @@
 """Bounded task views. Archiving changes visibility, never deletes job history."""
+import json
 from pathlib import Path
 
 STATUSES = ('queued', 'running', 'done', 'failed', 'cancelled')
 ROOT_JOB = "(j.parent_id IS NULL OR NOT EXISTS(SELECT 1 FROM jobs p WHERE p.id=j.parent_id AND p.type='scan'))"
-SELECT_JOB = """SELECT j.*,b.title AS book_title,v.path AS source_path,d.name AS directory_name
+SELECT_JOB = """SELECT j.*,b.title AS book_title,v.path AS source_path,d.name AS directory_name,r.value AS report_json,s.strategy
 FROM jobs j LEFT JOIN versions v ON v.id=j.version_id AND j.type<>'scan'
-LEFT JOIN books b ON b.id=v.book_id LEFT JOIN directories d ON d.id=j.version_id AND j.type='scan' """
+LEFT JOIN books b ON b.id=v.book_id LEFT JOIN directories d ON d.id=j.version_id AND j.type='scan'
+LEFT JOIN import_reports r ON r.job_id=j.id LEFT JOIN scan_options s ON s.job_id=j.id """
 
 
 def _jobs(db, where, args=(), tail=''):
@@ -13,6 +15,9 @@ def _jobs(db, where, args=(), tail=''):
     for job in result:
         source = job.pop('source_path')
         job['filename'] = Path(source).name if source else ''
+        report = job.pop('report_json')
+        if report:
+            job['result'] = json.loads(report)
     return result
 
 
@@ -39,15 +44,21 @@ def center(store, archive_page=1, archive_size=10, include_archive=False):
     with store.db() as db:
         db.execute('BEGIN')
         latest = _jobs(db, "j.type='scan' AND " + ROOT_JOB, tail='ORDER BY j.created DESC,j.rowid DESC LIMIT 1')
+        covers = _jobs(db, "j.type='covers' AND " + ROOT_JOB, tail='ORDER BY j.created DESC,j.rowid DESC LIMIT 1')
         latest_id = latest[0]['id'] if latest else ''
-        condition = ROOT_JOB + ' AND j.id<>?'
-        total = db.execute('SELECT count(*) FROM jobs j WHERE ' + condition, (latest_id,)).fetchone()[0]
+        running = _jobs(db,"j.type='scan' AND j.status='running' AND " + ROOT_JOB,
+                        tail='ORDER BY j.created,j.rowid LIMIT 1')
+        active_scan = running[0] if running and running[0]['id']!=latest_id else None
+        exclusions = (latest_id, covers[0]['id'] if covers else '', active_scan['id'] if active_scan else '')
+        condition = ROOT_JOB + ' AND j.id NOT IN (?,?,?)'
+        total = db.execute('SELECT count(*) FROM jobs j WHERE ' + condition, exclusions).fetchone()[0]
         archive = _paging(total, archive_page, archive_size)
-        archive['items'] = _jobs(db, condition, (latest_id, archive_size, (archive['page'] - 1) * archive_size),
+        archive['items'] = _jobs(db, condition, (*exclusions, archive_size, (archive['page'] - 1) * archive_size),
                                  'ORDER BY j.created DESC,j.rowid DESC LIMIT ? OFFSET ?') if include_archive else []
-        _summaries(db, latest + archive['items'])
-        active = db.execute("SELECT count(*) FROM jobs j WHERE " + condition + " AND (j.status IN ('queued','running') OR EXISTS(SELECT 1 FROM jobs c WHERE c.parent_id=j.id AND c.status IN ('queued','running')))", (latest_id,)).fetchone()[0]
-        return {'latest_scan': latest[0] if latest else None, 'archive': archive, 'active_archived': active}
+        _summaries(db, latest + ([active_scan] if active_scan else []) + archive['items'])
+        active = db.execute("SELECT count(*) FROM jobs j WHERE " + condition + " AND (j.status IN ('queued','running') OR EXISTS(SELECT 1 FROM jobs c WHERE c.parent_id=j.id AND c.status IN ('queued','running')))", exclusions).fetchone()[0]
+        return {'latest_scan': latest[0] if latest else None, 'active_scan':active_scan,
+                'latest_cover':covers[0] if covers else None, 'archive': archive, 'active_archived': active}
 
 
 def children(store, jid, page=1, page_size=20):

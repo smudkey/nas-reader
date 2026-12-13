@@ -33,9 +33,48 @@ final class OfflineNasTransport {
     private final URI origin;
 
     OfflineNasTransport(Context context) {
+        this(context, savedOrigin(context));
+    }
+
+    OfflineNasTransport(Context context, URI origin) {
         this.context = context;
+        this.origin = origin;
+    }
+
+    private static URI savedOrigin(Context context) {
         String stored = context.getSharedPreferences("nas-reader", Context.MODE_PRIVATE).getString("origin", "");
-        origin = stored == null || stored.isEmpty() ? null : NasOrigin.parse(stored, stored.startsWith("http://"));
+        return stored == null || stored.isEmpty() ? null : NasOrigin.parse(stored, stored.startsWith("http://"));
+    }
+
+    String login(String password) throws Exception {
+        HttpURLConnection conn = connection("/api/auth/login");
+        try {
+            byte[] data = new JSONObject().put("password", password).toString().getBytes(StandardCharsets.UTF_8);
+            conn.setRequestMethod("POST");
+            conn.setRequestProperty("Accept", "application/json");
+            conn.setRequestProperty("Content-Type", "application/json");
+            conn.setDoOutput(true);
+            conn.setFixedLengthStreamingMode(data.length);
+            try (java.io.OutputStream out = conn.getOutputStream()) { out.write(data); }
+            checkResponse(conn);
+            try (InputStream input = conn.getInputStream(); ByteArrayOutputStream body = new ByteArrayOutputStream()) {
+                copy(input, body, 8192, 10_000L);
+                if (!Boolean.TRUE.equals(new JSONObject(new String(body.toByteArray(), StandardCharsets.UTF_8)).opt("ok")))
+                    throw new OfflineError("NAS 没有确认登录，请检查书库地址。", 502);
+            }
+            String session = null;
+            for (java.util.Map.Entry<String, java.util.List<String>> field : conn.getHeaderFields().entrySet()) {
+                if (!"Set-Cookie".equalsIgnoreCase(field.getKey())) continue;
+                for (String value : field.getValue()) {
+                    if (!value.startsWith("reader_session=")) continue;
+                    if (session != null) throw new OfflineError("NAS 返回了多个登录会话。", 502);
+                    session = loginCookie(value, "https".equals(origin.getScheme()));
+                    if (session == null) throw new OfflineError("NAS 返回的登录会话不可用，请检查地址或 HTTPS 设置。", 502);
+                }
+            }
+            if (session == null) throw new OfflineError("NAS 没有返回登录会话，请检查反向代理设置。", 502);
+            return session;
+        } finally { conn.disconnect(); }
     }
 
     JSObject request(String path, JSONObject body) throws Exception {
@@ -119,14 +158,37 @@ final class OfflineNasTransport {
 
     private HttpURLConnection open(String path) throws Exception {
         if (origin == null) throw new OfflineError("请先连接 NAS 并登录书库。", 401);
-        String address = origin + path;
-        String cookie = sessionCookie(CookieManager.getInstance().getCookie(address));
+        String cookie = sessionCookie(CookieManager.getInstance().getCookie(origin + path));
         if (cookie == null) throw new OfflineError("请先连接 NAS 并登录书库。", 401);
-        HttpURLConnection conn = (HttpURLConnection) URI.create(address).toURL().openConnection();
+        HttpURLConnection conn = connection(path);
+        conn.setRequestProperty("Cookie", cookie);
+        return conn;
+    }
+
+    private HttpURLConnection connection(String path) throws Exception {
+        HttpURLConnection conn = (HttpURLConnection) origin.resolve(path).toURL().openConnection();
         conn.setInstanceFollowRedirects(false);
         conn.setConnectTimeout(5000);conn.setReadTimeout(10000);conn.setUseCaches(false);
-        conn.setRequestProperty("Cookie", cookie);conn.setRequestProperty("X-Requested-With", "NASReader");
+        conn.setRequestProperty("X-Requested-With", "NASReader");
         return conn;
+    }
+
+    static String loginCookie(String header, boolean https) {
+        if (header == null || header.length() > 1024 || header.indexOf('\r') >= 0 || header.indexOf('\n') >= 0) return null;
+        String[] parts = header.split(";");
+        if (parts.length == 0 || !parts[0].matches("reader_session=[A-Za-z0-9_-]{43}")) return null;
+        boolean root = false, httpOnly = false;
+        for (int i = 1; i < parts.length; i++) {
+            String[] attribute = parts[i].trim().split("=", 2);
+            String name = attribute[0].trim().toLowerCase(java.util.Locale.ROOT);
+            if ("domain".equals(name) || "secure".equals(name) && !https) return null;
+            if ("path".equals(name)) {
+                if (root || attribute.length < 2 || !"/".equals(attribute[1].trim())) return null;
+                root = true;
+            }
+            if ("httponly".equals(name) && attribute.length == 1) httpOnly = true;
+        }
+        return root && httpOnly ? header : null;
     }
 
     static String sessionCookie(String header) {

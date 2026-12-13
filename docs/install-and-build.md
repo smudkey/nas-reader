@@ -9,12 +9,12 @@
 ```sh
 docker version
 docker compose version
-git clone --branch v1.2.14 https://github.com/smudkey/nas-reader.git
+git clone --branch v1.2.17-r2 https://github.com/smudkey/nas-reader.git
 cd nas-reader
 cp .env.example .env
 ```
 
-也可以下载 [v1.2.14 的 Source code 压缩包](https://github.com/smudkey/nas-reader/releases/tag/v1.2.14)，在 NAS 解压后进入有 `compose.yaml` 的项目根目录，再复制配置文件。
+也可以下载 [1.2.17 修订版的 Source code 压缩包](https://github.com/smudkey/nas-reader/releases/tag/v1.2.17-r2)，在 NAS 解压后进入有 `compose.yaml` 的项目根目录，再复制配置文件。
 
 ### 2. 创建目录并配置 .env
 
@@ -109,7 +109,7 @@ python3 tools/check_release_version.py
 npm --prefix frontend ci
 npm --prefix frontend run build
 
-version=1.2.14
+version=1.2.17
 image="dk-nas-reader-local:$version"
 archive="dist/dk-nas-reader-runtime-$version-amd64.tar.gz"
 mkdir -p dist

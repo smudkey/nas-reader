@@ -42,8 +42,11 @@
       <label class="settings-check"><input type="checkbox" id="allow-http" aria-describedby="http-hint"/>允许通过 HTTP 连接可信局域网</label>
       <p class="settings-help" id="http-hint">仅限私有 IPv4 地址。HTTP 不加密，有 HTTPS 时优先使用 HTTPS。</p>
      </details>
+     <label for="nas-password" class="settings-label nas-password-label">书库密码</label>
+     <input id="nas-password" type="password" maxlength="4096" autocomplete="current-password" aria-describedby="password-hint"/>
+     <p class="settings-help" id="password-hint">首次登录请填写密码；已有会话可留空。只保存登录会话。</p>
      <div class="settings-actions">
-      <button class="primary" type="submit" value="login">保存并登录 NAS</button>
+      <button class="primary" type="submit" value="login">登录并查看 NAS 书库</button>
       <button class="secondary" type="submit" value="save">仅保存地址</button>
      </div>
      <p id="status" class="settings-feedback" role="status" hidden></p>

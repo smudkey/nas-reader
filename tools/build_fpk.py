@@ -80,12 +80,10 @@ def stage_inputs(args):
     stage=(ROOT/'packaging/build'/FNOS_APP_ID).resolve()
     assert stage.is_relative_to((ROOT/'packaging/build').resolve()) and stage.name==FNOS_APP_ID
     if stage.exists():shutil.rmtree(stage)
-    shutil.copytree(ROOT/'packaging/fnos',stage)
+    shutil.copytree(ROOT/'packaging/fnos',stage,ignore=shutil.ignore_patterns('Dockerfile'))
     render_runtime_image(stage/'app/docker',metadata['image'])
-    shutil.copytree(ROOT/'backend/app',stage/'app/docker/backend/app',ignore=shutil.ignore_patterns('__pycache__','*.pyc'))
-    shutil.copy(ROOT/'backend/requirements.txt',stage/'app/docker/backend/requirements.txt')
-    # Compose starts the bundled offline image. It already contains the built
-    # frontend; a second copy next to the image is not used by fnOS.
+    # Compose starts the bundled offline image, which supplies the executable
+    # backend and frontend. Do not copy build inputs into the installed app.
     shutil.copyfile(archive,stage/'app/docker/image.tar.gz')
     for name,value in [('image.id',metadata['image_id']),('image.ids','\n'.join(identities)),('image.sha256',digest+'  image.tar.gz')]:
         (stage/'app/docker'/name).write_text(value+'\n',encoding='utf-8',newline='\n')

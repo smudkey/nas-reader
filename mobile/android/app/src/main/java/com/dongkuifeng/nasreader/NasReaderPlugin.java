@@ -2,6 +2,7 @@ package com.dongkuifeng.nasreader;
 
 import android.content.Context;
 import android.content.Intent;
+import android.webkit.CookieManager;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
@@ -124,9 +125,56 @@ public final class NasReaderPlugin extends Plugin {
         openReader(call, origin, origin.startsWith("http://"), "/#/read/" + book + "/" + version + query);
     }
 
+    @PluginMethod public void loginNas(PluginCall call) {
+        final URI origin;
+        try {
+            origin = NasOrigin.parse(call.getString("origin"), Boolean.TRUE.equals(call.getBoolean("allowHttp", false)));
+        } catch (IllegalArgumentException e) { call.reject(e.getMessage()); return; }
+        String password = call.getString("password", "");
+        if (password.length() > 4096) { call.reject("密码过长。", "400"); return; }
+        if (!busy.compareAndSet(false, true)) { call.reject("正在连接书库。"); return; }
+        offlinePool.execute(() -> {
+            try {
+                OfflineNasTransport transport = new OfflineNasTransport(getContext(), origin);
+                if (password.isEmpty()) {
+                    transport.request("/api/mobile/identity", null);
+                    remember(origin); busy.set(false); call.resolve();
+                    return;
+                }
+                if (probe(origin)) throw new OfflineNasTransport.OfflineError("请先在 NAS 网页端完成首次设置。", 409);
+                String cookie = transport.login(password);
+                getActivity().runOnUiThread(() -> CookieManager.getInstance().setCookie(origin + "/", cookie, applied -> {
+                    if (!Boolean.TRUE.equals(applied)) {
+                        busy.set(false); call.reject("无法保存登录会话，请检查 NAS 地址和 HTTPS 设置。", "502"); return;
+                    }
+                    offlinePool.execute(() -> {
+                        try {
+                            CookieManager.getInstance().flush();
+                            transport.request("/api/mobile/identity", null);
+                            remember(origin); call.resolve();
+                        } catch (Exception e) { rejectLogin(call, e); }
+                        finally { busy.set(false); }
+                    });
+                }));
+            } catch (Exception e) {
+                busy.set(false); rejectLogin(call, e);
+            }
+        });
+    }
+
+    private static void rejectLogin(PluginCall call, Exception error) {
+        if (error instanceof OfflineNasTransport.OfflineError) {
+            OfflineNasTransport.OfflineError e = (OfflineNasTransport.OfflineError) error;
+            call.reject(e.getMessage(), Integer.toString(e.status));
+        } else if (error instanceof SSLException) call.reject("无法验证 NAS 的 HTTPS 证书。", "tls");
+        else if (error instanceof IllegalArgumentException || error instanceof org.json.JSONException)
+            call.reject("此地址没有返回 NAS 书库的状态，请检查端口或反向代理设置。", "response");
+        else call.reject("暂时连不上 NAS，请检查连接后重试。", "network");
+    }
+
     @PluginMethod public void connect(PluginCall call) {
-        String path = Boolean.TRUE.equals(call.getBoolean("tasks", false)) ? "/#/settings/tasks" : "/";
-        openReader(call, call.getString("origin"), Boolean.TRUE.equals(call.getBoolean("allowHttp", false)), path);
+        if (!Boolean.TRUE.equals(call.getBoolean("tasks", false))) { call.reject("请在手机设置中登录 NAS。"); return; }
+        openReader(call, call.getString("origin"), Boolean.TRUE.equals(call.getBoolean("allowHttp", false)), "/#/settings/tasks");
     }
 
     private void remember(URI origin) {
@@ -163,7 +211,7 @@ public final class NasReaderPlugin extends Plugin {
         });
     }
 
-    private static void probe(URI origin) throws Exception {
+    private static boolean probe(URI origin) throws Exception {
         HttpURLConnection connection = (HttpURLConnection) origin.resolve("/api/auth/status").toURL().openConnection();
         long deadline = android.os.SystemClock.elapsedRealtime() + 10000;
         try {
@@ -185,6 +233,7 @@ public final class NasReaderPlugin extends Plugin {
                 JSONObject payload = new JSONObject(new String(buffer.toByteArray(), StandardCharsets.UTF_8));
                 if (!(payload.opt("needs_setup") instanceof Boolean) || !(payload.opt("authenticated") instanceof Boolean))
                     throw new IllegalArgumentException("NAS status payload");
+                return payload.getBoolean("needs_setup");
             }
         } finally {
             connection.disconnect();

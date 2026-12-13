@@ -22,6 +22,24 @@ class VersionFileError(Exception):
         super().__init__(detail);self.status=status;self.detail=detail
 
 
+class SourceChangedError(ValueError):
+    pass
+
+
+def scan_signature(path):
+    """A scan hint, never a substitute for checking hashes when serving files."""
+    try:
+        canonical=path.resolve()
+    except RuntimeError as error:
+        raise SourceChangedError('扫描过程中原文件位置发生变化') from error
+    if canonical != path:
+        raise SourceChangedError('扫描过程中原文件位置发生变化')
+    info=path.lstat()
+    if not stat.S_ISREG(info.st_mode):
+        raise SourceChangedError('扫描项目已不再是普通文件')
+    return (info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns,info.st_ctime_ns)
+
+
 @lru_cache(maxsize=256)
 def _verified_hash(path,signature):
     # Reuse verification for PDF range requests; replacing/remounting a file
@@ -114,36 +132,65 @@ def extract(path,fmt):
                 sections.append({'n':len(sections),'title':chunk.splitlines()[0][:64] or '正文','text':chunk})
     return meta,sections
 
-def import_file(store,path,roots=None,*,parent_id=None,original_name=None):
-    path=Path(path).resolve();ext=path.suffix.lower()
+def import_file(store,path,roots=None,*,parent_id=None,original_name=None,report=False,expected_signature=None):
+    path=Path(path) if expected_signature is not None else Path(path).resolve()
+    ext=path.suffix.lower()
+    def require_stable():
+        if expected_signature is not None and scan_signature(path)!=expected_signature:
+            raise SourceChangedError('文件正在写入或已被替换，请稍后重新扫描')
+    require_stable()
     if ext not in SUPPORTED:return None
     digest=sha(path)
-    store.run('UPDATE versions SET available=0 WHERE path=? AND hash<>?',(str(path),digest))
-    existing=store.one('SELECT * FROM versions WHERE hash=?',(digest,))
-    if existing:
+    require_stable()
+    def reuse(existing):
         old=Path(existing['path'])
         bounds=None if roots is None else [Path(r).resolve() for r in roots]+[(store.root/'uploads').resolve()]
         try:valid=(bounds is None or any(old.resolve().is_relative_to(r) for r in bounds)) and old.is_file() and (old==path or sha(old)==digest)
         except OSError:valid=False
+        require_stable()
         with store.db() as d:
+            d.execute('UPDATE versions SET available=0 WHERE path=? AND hash<>?',(str(path),digest))
             d.execute('UPDATE versions SET path=?,available=1 WHERE id=?',(str(old if valid else path),existing['id']))
             if parent_id is None and not existing['available'] and existing['book_id']:reconcile_wishlist(d)
-        return existing['book_id']
+        outcome='failed' if report and existing['error'] and (existing['format'] in ('epub','pdf') and existing['pages']==0 and not existing['text_pages']) else (
+            'unchanged' if valid and existing['available'] else 'relinked')
+        return (existing['book_id'],outcome,existing['id']) if report else existing['book_id']
+    existing=store.one('SELECT * FROM versions WHERE hash=?',(digest,))
+    if existing:
+        return reuse(existing)
     fmt=ext.lstrip('.');bid=None if fmt=='zip' else uid();vid=uid();meta={};sections=[];error=''
     if fmt!='zip':
         try:meta,sections=extract(path,fmt)
         except Exception as e:error=str(e)[:600]
+    cover=None
+    if fmt in ('pdf','epub'):
+        # Render outside SQLite, then commit the thumbnail with the book so the
+        # first catalog response never depends on when the background worker runs.
+        from .covers import generate_automatic_cover
+        cover_roots=roots if roots is not None else (path.parent,)
+        cover=generate_automatic_cover(store,cover_roots,{'id':vid,'hash':digest,'path':str(path),'format':fmt})
+    require_stable()
     with store.db() as d:
-        if bid:
-            year=str(meta.get('year',''))[:4];year=int(year) if year.isdigit() else None
-            stem=Path(original_name.replace('\\','/')).stem.strip()[:240] if original_name else path.stem
-            d.execute('INSERT INTO books(id,title,author,publisher,year,isbn,created,updated) VALUES(?,?,?,?,?,?,?,?)',(bid,meta.get('title') or stem or path.stem,meta.get('author',''),meta.get('publisher',''),year,meta.get('isbn',''),now(),now()))
-        d.execute('INSERT INTO versions(id,book_id,hash,path,format,pages,text_pages,error,created) VALUES(?,?,?,?,?,?,?,?,?)',(vid,bid,digest,str(path),fmt,len(sections) if fmt=='pdf' else 0,sum(bool(s['text'].strip()) for s in sections),error,now()))
-        d.executemany('INSERT INTO pages VALUES(?,?,?,?)',[(vid,s['n'],s['title'],s['text']) for s in sections])
-        if bid and not error and parent_id is None:reconcile_wishlist(d)
+        d.execute('BEGIN IMMEDIATE')
+        # Upload and the scan worker can finish hashing the same file at the
+        # same time. Only one creates a version and its associated metadata.
+        concurrent=d.execute('SELECT * FROM versions WHERE hash=?',(digest,)).fetchone()
+        if not concurrent:
+            d.execute('UPDATE versions SET available=0 WHERE path=? AND hash<>?',(str(path),digest))
+            if bid:
+                year=str(meta.get('year',''))[:4];year=int(year) if year.isdigit() else None
+                stem=Path(original_name.replace('\\','/')).stem.strip()[:240] if original_name else path.stem
+                d.execute('INSERT INTO books(id,title,author,publisher,year,isbn,created,updated) VALUES(?,?,?,?,?,?,?,?)',(bid,meta.get('title') or stem or path.stem,meta.get('author',''),meta.get('publisher',''),year,meta.get('isbn',''),now(),now()))
+            d.execute('INSERT INTO versions(id,book_id,hash,path,format,pages,text_pages,error,created) VALUES(?,?,?,?,?,?,?,?,?)',(vid,bid,digest,str(path),fmt,len(sections) if fmt=='pdf' else 0,sum(bool(s['text'].strip()) for s in sections),error,now()))
+            if cover is not None:
+                d.execute('INSERT INTO automatic_covers(version_id,revision,jpeg,retry_after) VALUES(?,?,?,?)',(vid,*cover))
+            d.executemany('INSERT INTO pages VALUES(?,?,?,?)',[(vid,s['n'],s['title'],s['text']) for s in sections])
+            if bid and not error and parent_id is None:reconcile_wishlist(d)
+    if concurrent:
+        return reuse(concurrent)
     # Source typography is optional derived metadata. Keep import's canonical
     # text stable and perform the extra PDF/EPUB parsing in the serial worker.
     if bid and not error:
         from .structure import queue_layout
         queue_layout(store,{'id':vid,'hash':digest,'format':fmt},parent_id=parent_id)
-    return bid
+    return (bid,'failed' if error else 'added',vid) if report else bid

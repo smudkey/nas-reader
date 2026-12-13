@@ -17,6 +17,7 @@
  cursor:pointer;
 }
 .library .book-select input {width:17px;min-height:17px}
+.library .shelf-table-title>.book-select {flex:none}
 .library .book-card .author {margin:3px 0 0}
 .library .book-card .book-bottom {gap:4px;border-top:1px solid var(--border);margin-top:8px}
 .library-list-book {display:flex;align-items:center;gap:12px;min-height:44px;color:var(--ink);font-weight:600;overflow-wrap:anywhere}

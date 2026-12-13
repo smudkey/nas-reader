@@ -1,7 +1,7 @@
 appname=dk-nas-reader
-version=1.2.14
+version=1.2.17
 display_name=NAS 书库
-desc=私人图书管理与阅读，支持 NAS 多目录扫描、PDF/EPUB/TXT/Markdown、笔记、书签与阅读统计。内置离线运行镜像，需先安装并启动 Docker。
+desc=<p>NAS 书库是在飞牛 NAS 上运行的私人图书管理与阅读工具。支持上传或扫描导入 PDF、EPUB、TXT、Markdown，可按书名、作者或 ISBN 搜索，使用书单、书签、笔记和阅读统计。扫描版 PDF 支持 OCR 和文字重排。应用内置离线运行镜像，安装前请先安装并启动飞牛 Docker。</p><p><strong>如何扫描 NAS 里的藏书</strong></p><ol><li>在飞牛应用中心打开「NAS 书库」的应用配置，填写「文档根目录 1」，例如 /vol1/1000/图书。请填写 NAS 中实际的绝对路径；另一个存储位置可填「文档根目录 2」。两项留空时使用默认共享目录 dk-nas-reader/documents。只通过网页上传图书，也可留空。</li><li>在飞牛的「授权目录」中，给 「NAS 书库」应用用户授予对应根目录的读取权限，并允许访问其子目录。配置根目录决定应用能看到哪里，授权决定它能否读到文件。</li><li>打开 NAS 书库，进入「设置 → 文档目录 → 添加文档目录」，选中已授权的根目录或子目录，按需勾选「包含所有子目录」，再点「添加并扫描」。扫描只读，不移动或修改原书。</li></ol><p>项目源码与使用文档：<a href="https://github.com/smudkey/nas-reader">https://github.com/smudkey/nas-reader</a><br>Android 客户端：<a href="https://github.com/smudkey/nas-reader/releases/latest">https://github.com/smudkey/nas-reader/releases/latest</a><br>在发行页下载 APK 安装后，可在客户端「设置」填写 NAS 书库地址和端口（默认 8765）。</p>
 source=thirdparty
 platform=x86
 maintainer=Dong Kuifeng

@@ -8,7 +8,7 @@ export type Shelf={id:string;name:string;book_ids:string[]};
 export type Job={id:string;type:string;status:string;progress:number;total:number;detail:string;version_id:string;start_page:number;end_page:number};
 export type Stats={seconds:number;days:number;books:number;words:number;daily:Record<string,number>;hours:number[];per_book:Record<string,{seconds:number;days:number;words:number}>;titles:Record<string,string>;start:string;end:string;coverage:{book_id:string;text_pages:number;pages:number}[]};
 export type Content={version:Version;sections:{n:number;title:string;text:string;structure?:import('./textStructure').StructureHint[];pdfTextState?:string}[];outline?:{label:string;section:number;paragraph?:number;offset?:number;level:number;href?:string}[];layout_pending?:boolean;reflowRevision?:number};
-export type Preferences={fontSize?:number;lineHeight?:number;margin?:number;theme?:string;font?:string;idle?:number;tapToTurn?:boolean;swipeToTurn?:boolean;textWidth?:number;textWidthMode?:import('./readerZoom').TextWidthMode;readingColumns?:1|2;pdfFit?:'width'|'page';pdfCrop?:boolean};
+export type Preferences={fontSize?:number;lineHeight?:number;margin?:number;theme?:string;font?:string;idle?:number;tapToTurn?:boolean;swipeToTurn?:boolean;textWidth?:number;textWidthMode?:import('./readerZoom').TextWidthMode;readingColumns?:import('./readerLayout').ReaderColumns;epubTypography?:import('./readerLayout').EpubTypography;pdfFit?:'width'|'page';pdfCrop?:boolean};
 export function notify(message:string){window.dispatchEvent(new CustomEvent('reader-toast',{detail:message}));}
 export async function api<T=any>(path:string,method='GET',body?:unknown):Promise<T>{
  const form=body instanceof FormData;

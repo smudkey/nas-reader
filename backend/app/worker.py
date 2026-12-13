@@ -1,8 +1,7 @@
 import os,time,subprocess,shutil,threading,json,logging
 from pathlib import Path
 from .storage import Store,now
-from .library import SUPPORTED,import_file,extract,version_file
-from .wishlist import reconcile_wishlist
+from .library import extract,version_file
 
 def process_one(store,roots):
     with store.db() as d:
@@ -14,25 +13,11 @@ def process_one(store,roots):
     def cancelled():return store.one('SELECT cancel FROM jobs WHERE id=?',(jid,))['cancel']
     try:
         if job['type']=='scan':
-            paths=[]
-            directories=store.rows('SELECT * FROM directories'+(' WHERE id=?' if job['version_id'] else ''),(job['version_id'],) if job['version_id'] else ())
-            if not directories:raise ValueError('没有可扫描的文档目录，请在设置中添加')
-            for directory in directories:
-                root=Path(directory['path']).resolve()
-                if not any(root.is_relative_to(r) for r in roots):raise ValueError('扫描目录已不在授权挂载范围内')
-                if not root.exists():raise ValueError(f'目录无法访问：{root}')
-                for p in (root.rglob('*') if directory['recursive'] else root.glob('*')):
-                    if p.is_file() and p.suffix.lower() in SUPPORTED and p.resolve().is_relative_to(root) and not any(part.startswith('.') for part in p.relative_to(root).parts):paths.append(p)
-            paths=list(dict.fromkeys(paths))
-            store.run('UPDATE jobs SET total=? WHERE id=?',(len(paths),jid))
-            try:
-                for i,p in enumerate(paths):
-                    if cancelled():break
-                    import_file(store,p,roots,parent_id=jid);store.run('UPDATE jobs SET progress=?,updated=? WHERE id=?',(i+1,now(),jid))
-            finally:
-                with store.db() as d:
-                    d.execute('BEGIN IMMEDIATE')
-                    reconcile_wishlist(d)
+            from .ingest import run_scan
+            run_scan(store,roots,job,cancelled)
+        elif job['type']=='covers':
+            from .ingest import run_cover_recovery
+            run_cover_recovery(store,roots,job,cancelled)
         elif job['type']=='layout':
             from .structure import extract_layout, layout_source_key
             version=store.one('SELECT * FROM versions WHERE id=?',(job['version_id'],))

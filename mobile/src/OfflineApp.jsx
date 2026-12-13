@@ -140,6 +140,7 @@ function OfflineApp(){
    setOnline(navigator.onLine);
    if(document.hidden)return;
    setLibraryView(readLibraryView('list'));
+   if(modePreference()==='local'&&modeRef.current==='nas'&&!queryKey())viewLocal();
    if(!navigator.onLine){if(modeRef.current==='nas'&&!queryKey())fallback('NAS 暂不可连接，已显示本机书库。');return;}
    if(modePreference()==='nas'&&!queryKey()&&!operation.current&&!catalogLoading.current&&
       (modeRef.current!=='nas'||Date.now()-lastCatalog.current>15000)){
@@ -242,6 +243,13 @@ function OfflineApp(){
    await openOnlineBook(source,book,version,book.status==='finished');lastCatalog.current=0;
   });
  };
+ const downloadToPhone=(book,version,source)=>void action(book.id,async()=>{
+  await downloadBook(book,version,source);
+  const copied=preferredCopy(downloadedFor(await cachedBooks(),source,book.id),version.id);
+  if(copied)setDetail(current=>current?.book.id===book.id&&current.source?.library===source.library?
+   {...current,copy:copied,version:copied.version}:current);
+  notify(`《${book.title}》已下载到本机。`);
+ });
  const editScope=detail?.source&&detail.online&&online&&nasReachable!==false?'nas':detail?.copy?'local':null;
  const saveDetail=async patch=>{
   const remotely=editScope==='nas';
@@ -383,6 +391,9 @@ function OfflineApp(){
   {productInfo&&<ProductInfo origin={config} onClose={()=>setProductInfo(false)}/>}
   {detail&&<BookDetails {...detail} ocrActive={!!detail.copy&&ocrWorking===detail.copy.key} editScope={editScope} onSave={saveDetail} onClose={()=>setDetail(null)}
    onFacet={browseFacet}
+   downloading={busy===detail.book.id}
+   onDownload={detail.source&&detail.version&&online&&nasReachable!==false&&!busy?
+    ()=>downloadToPhone(detail.book,detail.version,detail.source):undefined}
    onRead={detail.copy||detail.version&&detail.source&&detail.online?()=>readVersion(detail.book,detail.version,detail.copy,detail.source):undefined}/>}
   {context&&<BookActions entry={context} onClose={()=>setContext(null)} onRemove={()=>{
    if(!window.confirm(context.local?'移除 App 内的这本书及其本机记录？手机原文件和 NAS 上的书仍保留。':'移除这本书的本机副本？NAS 原书不会删除。'))return;
@@ -413,7 +424,7 @@ function OfflineApp(){
    onAdd={(source,shelf)=>setShelfEditor({source,shelf})}
    onRead={readVersion} onMove={moveShelf}
    onDetails={(book,version,copy,source,online)=>setDetail({book,version:copy?.version??version,copy,source,online})}
-   onDownload={(book,version,source)=>void action(book.id,async()=>{await downloadBook(book,version,source);notify(`《${book.title}》已下载到本机。`);})}/>}
+   onDownload={downloadToPhone}/>}
   {section==='notes'&&<Notes books={books} readingKey={readingKey} hash={route} loading={!loaded}/>}
   {section==='stats'&&<Stats books={books} rows={data.stats}/>}
   {section==='library'&&<>
@@ -458,7 +469,7 @@ function OfflineApp(){
       <button className="offline-read" onClick={open} disabled={!copy&&(!!busy||!version)}>{readingLabel(book,copy?.state)}</button>
       <button className="offline-shelf-download" disabled={!!busy||downloaded||!version} aria-label={(downloaded?'已下载：':version?'下载到本地：':'暂无可下载版本：')+book.title}
        title={downloaded?'已下载':version?'下载到本地':'暂无可下载版本'}
-       onClick={()=>void action(book.id,async()=>{await downloadBook(book,version,available);notify(`《${book.title}》已下载到本机。`);})}>
+       onClick={()=>downloadToPhone(book,version,available)}>
        <Download size={18} aria-hidden="true"/></button>
      </div>
     </li>;

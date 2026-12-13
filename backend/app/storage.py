@@ -30,6 +30,13 @@ class Store:
             CREATE TABLE IF NOT EXISTS removed_books(book_id TEXT PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE,removed_at TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS versions(id TEXT PRIMARY KEY,book_id TEXT REFERENCES books(id),hash TEXT UNIQUE,path TEXT,format TEXT,pages INTEGER DEFAULT 0,text_pages INTEGER DEFAULT 0,available INTEGER DEFAULT 1,error TEXT DEFAULT '',derived TEXT DEFAULT '',created TEXT);
             CREATE INDEX IF NOT EXISTS versions_book_cover ON versions(book_id,format,created);
+            CREATE INDEX IF NOT EXISTS versions_source_path ON versions(path);
+            CREATE TABLE IF NOT EXISTS scan_file_state(
+                version_id TEXT PRIMARY KEY REFERENCES versions(id) ON DELETE CASCADE,
+                path TEXT NOT NULL,
+                signature TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS scan_file_state_path ON scan_file_state(path);
             CREATE TABLE IF NOT EXISTS automatic_covers(
                 version_id TEXT PRIMARY KEY REFERENCES versions(id) ON DELETE CASCADE,
                 revision TEXT,
@@ -62,6 +69,14 @@ class Store:
             CREATE TABLE IF NOT EXISTS exposures(version_id TEXT,anchor TEXT,book_id TEXT,words INTEGER,first_at TEXT,PRIMARY KEY(version_id,anchor));
             CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY,type TEXT,version_id TEXT,start_page INTEGER,end_page INTEGER,status TEXT DEFAULT 'queued',progress INTEGER DEFAULT 0,total INTEGER DEFAULT 0,detail TEXT DEFAULT '',cancel INTEGER DEFAULT 0,created TEXT,updated TEXT);
             CREATE INDEX IF NOT EXISTS jobs_version_type ON jobs(version_id,type,created DESC);
+            CREATE TABLE IF NOT EXISTS import_reports(
+                job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+                value TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS scan_options(
+                job_id TEXT PRIMARY KEY REFERENCES jobs(id) ON DELETE CASCADE,
+                strategy TEXT NOT NULL CHECK(strategy IN ('incremental','full'))
+            );
             ''')
             # Web and worker may start together; serialize the additive migration.
             db.execute('BEGIN IMMEDIATE')
@@ -72,6 +87,12 @@ class Store:
                 if name not in book_columns:
                     db.execute(f"ALTER TABLE books ADD COLUMN {name} TEXT NOT NULL DEFAULT ''")
             db.execute('CREATE INDEX IF NOT EXISTS jobs_parent_created ON jobs(parent_id,created DESC)')
+            if db.execute('PRAGMA user_version').fetchone()[0]<2:
+                # Retry old failures/deferred PDF previews once. Do not clear
+                # persisted JPEGs or manually selected covers on upgrade.
+                db.execute("""DELETE FROM automatic_covers WHERE (revision IS NULL OR jpeg IS NULL) AND version_id IN
+                    (SELECT id FROM versions WHERE format='pdf' AND available=1 AND pages>0)""")
+                db.execute('PRAGMA user_version=2')
     @contextmanager
     def db(self):
         db=sqlite3.connect(self.path,timeout=30);db.row_factory=sqlite3.Row

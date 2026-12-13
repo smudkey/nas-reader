@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
-import {BookOpen,Image as ImageIcon,Pencil,Trash2} from 'lucide-react';
+import {BookOpen,Check,Download,Image as ImageIcon,Pencil,Trash2} from 'lucide-react';
 import {Dialog} from '@reader/components.tsx';
 import {FacetLinks} from '@reader/CatalogFacetControl.tsx';
 import {normalizeIsbn} from '@reader/catalogFacets.ts';
@@ -118,7 +118,7 @@ function BookTextProgress({entry}){
   <progress max={100} value={percent} aria-label="文字重排完成百分比"/>
  </section>;
 }
-export function BookDetails({book,version,copy,source,ocrActive,editScope,onSave,onRead,onClose,onFacet}){
+export function BookDetails({book,version,copy,source,ocrActive,editScope,onSave,onRead,onClose,onFacet,onDownload,downloading}){
  const [editor,setEditor]=useState(null),[saving,setSaving]=useState(false);
  const [coverEditor,setCoverEditor]=useState(false);
  const reading=readingSummary(book,copy?.state);
@@ -135,6 +135,9 @@ export function BookDetails({book,version,copy,source,ocrActive,editScope,onSave
    <small>{copy?'可离线阅读':'NAS 图书'} · {reading.label}{reading.percent==null?'':` ${reading.percent}%`}</small></div></div>
   <div className="offline-detail-actions">
    {onRead&&<button className="primary" onClick={onRead}><BookOpen size={17} aria-hidden="true"/>{readingLabel(book,copy?.state)}</button>}
+   {source&&<button className="offline-shelf-download" aria-label={copy?'已下载到本地':downloading?'正在下载':'下载到本地'}
+     title={copy?'已下载到本地':downloading?'正在下载':'下载到本地'} type="button" disabled={!!copy||!onDownload||downloading} onClick={onDownload}>
+    {copy?<Check size={18} aria-hidden="true"/>:<Download size={18} aria-hidden="true"/>}</button>}
    {editScope&&<button onClick={()=>setCoverEditor(true)}><ImageIcon size={16} aria-hidden="true"/>更换封面</button>}
    {editScope&&<button onClick={()=>setEditor({scope:editScope,book:editScope==='local'?copy.book:book,save:onSave})}>
     <Pencil size={16} aria-hidden="true"/>编辑信息</button>}

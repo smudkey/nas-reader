@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {findReaderMatches} from '../src/readerSearch.ts';
-import {pageColumns,wideReadingWidth} from '../src/readerSpread.ts';
+import {pageColumns} from '../src/readerSpread.ts';
 import {fitPdfScale,findPdfInk} from '../src/pdfLayout.ts';
 
 test('search returns nonoverlapping exact offsets across repeat hits, excluding hidden syntax',()=>{
@@ -14,7 +14,6 @@ test('spreads share their exact boundary and unsealed tail starts at an even col
  const pages=Array.from({length:5},(_,i)=>({start:{block:i,offset:0},end:{block:i+1,offset:0}}));
  assert.deepEqual(pageColumns(pages,2,false).map(x=>[x.start.block,x.end.block]),[[0,2],[2,4]]);
  assert.deepEqual(pageColumns(pages,2,true).map(x=>[x.start.block,x.end.block]),[[0,2],[2,4],[4,5]]);
- assert.equal(wideReadingWidth(1150,40,36),false);assert.equal(wideReadingWidth(1680,20,36),true);
 });
 test('PDF page fit respects height while width fit uses available width',()=>{
  assert.equal(fitPdfScale({w:500,h:1000},1000,700,'page'),.7);

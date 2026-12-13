@@ -9,8 +9,10 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
 from .storage import Store,uid,now,unpack
 from .library import import_file,SUPPORTED,version_file,check_indexed_source,VersionFileError
-from .covers import add_cover_routes,cover_metadata,backup_manual_covers,restore_manual_covers
-from .catalog_metadata import BOOK_TEXT_COLUMNS,EDITABLE_BOOK_FIELDS,manual_metadata
+from .covers import add_cover_routes,cover_metadata,backup_manual_covers,backup_automatic_covers
+from . import backup as library_backup
+from .ingest import enqueue
+from .catalog_metadata import EDITABLE_BOOK_FIELDS,manual_metadata
 from .wishlist import add_wishlist_routes,reconcile_wishlist
 from .statistics import summarize,dt
 from .worker import loop
@@ -119,7 +121,7 @@ def create_app(data_dir=None,library_roots=None,start_worker=True):
         response=await call_next(request)
         response.headers['X-Content-Type-Options']='nosniff'
         response.headers['Referrer-Policy']='same-origin'
-        response.headers['Content-Security-Policy']="default-src 'self'; script-src 'self'; style-src 'self' blob: 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob:; connect-src 'self' blob:; worker-src 'self' blob:; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self'"
+        response.headers['Content-Security-Policy']="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' blob: 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob:; connect-src 'self' blob:; worker-src 'self' blob:; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self'"
         if path.startswith('/api/'):
             if not (path.startswith('/api/books/') and path.endswith('/cover') and response.headers.get('Cache-Control')=='private, no-cache'):
                 response.headers['Cache-Control']='no-store'
@@ -271,7 +273,8 @@ def create_app(data_dir=None,library_roots=None,start_worker=True):
                     size+=len(chunk)
                     if size>300*1024*1024:raise HTTPException(413,'单个文件上限为 300MB')
                     out.write(chunk)
-            bid=await __import__('starlette.concurrency',fromlist=['run_in_threadpool']).run_in_threadpool(import_file,store,target,roots,original_name=file.filename)
+            bid,outcome,_=await __import__('starlette.concurrency',fromlist=['run_in_threadpool']).run_in_threadpool(
+                import_file,store,target,roots,original_name=file.filename,report=True)
             if bid:
                 warning=''
                 with store.db() as d:
@@ -281,13 +284,15 @@ def create_app(data_dir=None,library_roots=None,start_worker=True):
                     if d.execute('DELETE FROM removed_books WHERE book_id=?',(bid,)).rowcount:reconcile_wishlist(d)
                     if shelf_id and not append_shelf_in_db(d,shelf_id,[bid],missing_ok=True):warning='上传期间书单已被移除，图书已保存在总书库中'
                 result=book(bid)
+                result['upload_outcome']=outcome
                 result['shelf_id']=shelf_id if shelf_id and not warning else None
                 if warning:result['warning']=warning
                 return result
-            return {'archive':True}
-        except:
+            return {'archive':True,'upload_outcome':outcome}
+        finally:
+            # Only discard the temporary copy created by this request, and
+            # only if the library did not adopt it as an original source.
             if not store.one('SELECT id FROM versions WHERE path=?',(str(target),)):target.unlink(missing_ok=True)
-            raise
     @app.get('/api/versions/{vid}/file')
     def file(vid:str,original:bool=False):
         v=store.one('SELECT * FROM versions WHERE id=?',(vid,))
@@ -457,7 +462,19 @@ def create_app(data_dir=None,library_roots=None,start_worker=True):
     @app.post('/api/jobs')
     def add_job(body:dict):
         typ=body.get('type','ocr');v=None
-        if typ not in ['ocr','scan','layout']:raise HTTPException(400,'任务类型无效')
+        if typ not in ['ocr','scan','layout','covers']:raise HTTPException(400,'任务类型无效')
+        if typ=='covers':return enqueue(store,'covers')
+        if typ=='scan':
+            directory=body.get('directory_id')
+            strategy=body.get('strategy','incremental')
+            if strategy not in ('incremental','full'):
+                raise HTTPException(422,'扫描策略无效')
+            if not roots:raise HTTPException(400,'尚未授权 NAS 文档根目录，请先到飞牛应用设置中配置')
+            if directory is not None and (not isinstance(directory,str) or not store.one('SELECT id FROM directories WHERE id=?',(directory,))):
+                raise HTTPException(404,'扫描目录不存在，请刷新设置')
+            if not store.one('SELECT id FROM directories LIMIT 1'):
+                raise HTTPException(400,'请先在设置中添加文档目录')
+            return enqueue(store,'scan',directory,strategy)
         if typ=='ocr':
             v=store.one('SELECT * FROM versions WHERE id=?',(body.get('version_id'),))
             if not v or v['format']!='pdf':raise HTTPException(400,'只有 PDF 可以文字识别')
@@ -470,9 +487,7 @@ def create_app(data_dir=None,library_roots=None,start_worker=True):
             queue_layout(store,v)
             job=store.one("SELECT id FROM jobs WHERE type='layout' AND version_id=? ORDER BY created DESC LIMIT 1",(v['id'],))
             return {'id':job['id'] if job else None}
-        elif not roots:raise HTTPException(400,'尚未授权 NAS 文档根目录，请先到飞牛应用设置中配置')
-        elif not store.rows('SELECT id FROM directories'):raise HTTPException(400,'请先在设置中添加文档目录')
-        jid=uid();store.run('INSERT INTO jobs(id,type,version_id,start_page,end_page,total,created,updated) VALUES(?,?,?,?,?,?,?,?)',(jid,typ,body.get('directory_id') if typ=='scan' else body.get('version_id'),body.get('start_page'),body.get('end_page'),(body.get('end_page') or v['pages'])-(body.get('start_page') or 1)+1 if v else 0,now(),now()));return {'id':jid}
+        jid=uid();store.run('INSERT INTO jobs(id,type,version_id,start_page,end_page,total,created,updated) VALUES(?,?,?,?,?,?,?,?)',(jid,typ,v['id'],a,b,b-a+1,now(),now()));return {'id':jid}
     @app.post('/api/jobs/{jid}/{action}')
     def job_action(jid:str,action:str):
         j=store.one('SELECT * FROM jobs WHERE id=?',(jid,))
@@ -483,9 +498,9 @@ def create_app(data_dir=None,library_roots=None,start_worker=True):
                 db.execute("UPDATE jobs SET cancel=1,status=CASE WHEN status='queued' THEN 'cancelled' ELSE status END,updated=? WHERE id=?",(now(),jid))
                 if j['type']=='scan':db.execute("UPDATE jobs SET cancel=1,status=CASE WHEN status='queued' THEN 'cancelled' ELSE status END,updated=? WHERE parent_id=? AND status IN ('queued','running')",(now(),jid))
         elif action=='retry' and j['status'] in ['failed','cancelled']:
-            if j['type']=='scan':
-                new_id=uid();store.run("INSERT INTO jobs(id,type,version_id,created,updated) VALUES(?,'scan',?,?,?)",(new_id,j['version_id'],now(),now()))
-                return {'ok':True,'id':new_id}
+            if j['type'] in ('scan','covers'):
+                option=store.one('SELECT strategy FROM scan_options WHERE job_id=?',(jid,)) if j['type']=='scan' else None
+                return {'ok':True,**enqueue(store,j['type'],j['version_id'],option['strategy'] if option else 'incremental')}
             store.run("UPDATE jobs SET cancel=0,status='queued',detail='',progress=0,updated=? WHERE id=?",(now(),jid))
         else:raise HTTPException(400,'当前状态不能执行此操作')
         return {'ok':True}
@@ -539,35 +554,42 @@ def create_app(data_dir=None,library_roots=None,start_worker=True):
         return store.one('SELECT * FROM directories WHERE id=?',(did,))
     @app.delete('/api/directories/{did}')
     def delete_directory(did:str):store.run('DELETE FROM directories WHERE id=?',(did,));return {'ok':True,'detail':'已移除扫描目录，原文件、图书记录与笔记均保留'}
-    backup_tables=['books','versions','pages','notes','progress','shelves','preferences','intervals','exposures','directories','removed_books','layouts','wishlist']
     @app.get('/api/backup')
     def backup():
         with store.db() as d:
             d.execute('BEGIN')
-            tables={t:[dict(r) for r in d.execute('SELECT * FROM '+t)] for t in backup_tables}
+            tables={t:[dict(r) for r in d.execute('SELECT * FROM '+t)] for t in library_backup.TABLES}
             tables['manual_covers']=backup_manual_covers(d)
+            tables['automatic_covers']=backup_automatic_covers(d)
             return {'schema':1,'created':now(),'tables':tables}
     @app.post('/api/restore')
     def restore(body:dict):
         if body.get('schema')!=1 or not isinstance(body.get('tables'),dict):raise HTTPException(400,'不支持此备份格式')
         try:
             with store.db() as d:
-                # Merge retains the target's canonical text, including older
-                # OCR results under the same original-file hash. Source-layout
-                # rows from a different snapshot cannot safely follow it.
                 d.execute('BEGIN IMMEDIATE')
-                retained_versions={r[0] for r in d.execute('SELECT id FROM versions UNION SELECT version_id FROM pages')}
-                for t in backup_tables:
-                    columns=[r[1] for r in d.execute('PRAGMA table_info('+t+')')]
-                    for row in body['tables'].get(t,[]):
-                        if t=='books' and isinstance(row,dict):row={**dict.fromkeys(BOOK_TEXT_COLUMNS,''),**row}
-                        if set(row)!=set(columns):raise ValueError('备份字段不匹配')
-                        if t=='layouts' and row['version_id'] in retained_versions:continue
-                        d.execute('INSERT OR IGNORE INTO '+t+'('+','.join(columns)+') VALUES('+','.join('?' for _ in columns)+')',[row[k] for k in columns])
-                restore_manual_covers(d,body['tables'].get('manual_covers',[]))
-                reconcile_wishlist(d)
-        except (ValueError,sqlite3.Error):raise HTTPException(400,'备份内容不完整，未导入；请检查文件')
-        return {'ok':True,'detail':'已合并恢复，现有同 ID 记录保留；原书文件需保持在授权目录'}
+                result=library_backup.restore(d,body['tables'])
+        except library_backup.IdentityConflict as error:raise HTTPException(409,str(error))
+        except (ValueError,TypeError,sqlite3.Error):raise HTTPException(400,'备份内容不完整，未导入；请检查文件')
+        return {'ok':True,**result,'detail':'已合并恢复，相同原文件已复用；原书文件需保持在授权目录'}
+    @app.post('/api/backup/duplicates/preview')
+    def preview_backup_duplicates(body:dict):
+        try:
+            with store.db() as d:
+                d.execute('BEGIN')
+                return library_backup.repair_plan(d,body)[2]
+        except ValueError as error:raise HTTPException(400,str(error))
+    @app.post('/api/backup/duplicates/repair')
+    def repair_backup_duplicates(body:dict):
+        try:
+            with store.db() as d:
+                d.execute('BEGIN IMMEDIATE')
+                books,versions,preview=library_backup.repair_plan(d,body)
+                if body.get('plan')!=preview['plan']:raise HTTPException(409,'修复结果已变化，请重新检查后再试')
+                library_backup.collapse(d,books,versions)
+                if books:reconcile_wishlist(d)
+                return {'ok':True,'merged':len(books),'needs_review':preview['needs_review']}
+        except (ValueError,TypeError,sqlite3.Error):raise HTTPException(400,'未修改书库；请检查原始备份和书库数据')
     static=Path(__file__).resolve().parents[2]/'frontend'/'dist'
     if static.exists():
         app.mount('/assets',StaticFiles(directory=static/'assets'),name='assets')

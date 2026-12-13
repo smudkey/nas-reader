@@ -7,10 +7,10 @@ RUN npm run build
 
 FROM python:3.12-slim-bookworm AS runtime
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 DATA_DIR=/data LIBRARY_DIRS=/library RUN_WORKER=0
-RUN apt-get update && apt-get install -y --no-install-recommends ocrmypdf tesseract-ocr-chi-sim tesseract-ocr-eng fonts-noto-cjk && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends ghostscript ocrmypdf tesseract-ocr-chi-sim tesseract-ocr-eng fonts-noto-cjk && rm -rf /var/lib/apt/lists/*
 WORKDIR /app/backend
 COPY backend/requirements.txt ./
-RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir --no-compile -r requirements.txt
 COPY backend/app ./app
 COPY --from=frontend /build/dist /app/frontend/dist
 RUN useradd --uid 10001 --create-home reader && mkdir /data && chown reader:reader /data

@@ -6,6 +6,7 @@ import {version} from '../package.json';
 
 const reader=registerPlugin('NasReader'),form=document.querySelector('#connect-form'),address=document.querySelector('#address');
 const http=document.querySelector('#allow-http'),options=document.querySelector('#connection-options'),status=document.querySelector('#status');
+const password=document.querySelector('#nas-password');
 const badge=document.querySelector('#nas-status'),buttons=[...form.querySelectorAll('button')];
 document.querySelector('#app-version').textContent=version;
 const modes=document.querySelector('#reader-mode');
@@ -56,6 +57,7 @@ document.addEventListener('visibilitychange',()=>{if(!document.hidden)void check
 void check(true);
 const clearFeedback=()=>{address.removeAttribute('aria-invalid');message('');};
 address.addEventListener('input',clearFeedback);http.addEventListener('change',clearFeedback);
+password.addEventListener('input',()=>{password.removeAttribute('aria-invalid');message('');});
 form.addEventListener('submit',async event=>{
  event.preventDefault();
  if(buttons.some(button=>button.disabled))return;
@@ -66,14 +68,25 @@ form.addEventListener('submit',async event=>{
  const submit=event.submitter;
  const caption=submit?.textContent;
  for(const button of buttons)button.disabled=true;
- if(submit)submit.textContent=login?'正在打开登录…':'正在保存…';
+ if(submit)submit.textContent=login?'正在登录…':'正在保存…';
  message('');
  try{
   checking++;
+  if(login){
+   const supplied=password.value;
+   password.value='';
+   await reader.loginNas({origin,allowHttp:http.checked,password:supplied});
+   saveMode('nas');
+   location.replace('/index.html#library');
+   return;
+  }
   await reader.saveProfile({origin,allowHttp:http.checked});
-  fill(origin);
-  if(login)await reader.connect({origin,allowHttp:http.checked});
-  else message('NAS 地址已保存。暂不连接也能使用本机书库。');
- }catch(error){message(error.message||'无法连接 NAS，已保留本机书库。',true);}
- finally{if(submit)submit.textContent=caption;for(const button of buttons)button.disabled=false;void check();}
+  fill(origin);password.value='';
+  message('NAS 地址已保存。暂不连接也能使用本机书库。');
+ }catch(error){
+  if(login&&String(error.code)==='401'){
+   password.setAttribute('aria-invalid','true');password.focus();
+   message(error.message==='密码不正确'?'密码不正确，请重新输入。':'请填写正确的书库密码后登录。',true);
+  }else message(error.message||'无法连接 NAS，已保留本机书库。',true);
+ }finally{if(submit)submit.textContent=caption;for(const button of buttons)button.disabled=false;void check();}
 });

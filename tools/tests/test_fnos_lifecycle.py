@@ -27,6 +27,15 @@ if a[0]=='load':
  (s/'loaded').touch();sys.exit(0)
 if a[0]=='run':
  mount=a[a.index('--volume')+1]
+ if '/app/backend/app/fnos_data.py' in a:
+  import runpy
+  assert a[a.index('--user')+1]=='0:0' and a[a.index('--network')+1]=='none' and '--read-only' in a
+  helper=runpy.run_path(os.environ['FAKE_DATA_HELPER'])
+  folder=Path(mount.split(':')[0])
+  action, uid, gid=a[-3:]
+  if action=='repair':helper[action](folder,int(uid),int(gid))
+  else:helper[action](folder)
+  sys.exit(0)
  target=Path(mount.split(':')[0])/'bootstrap-password'
  assert a[a.index('--user')+1]=='1000:1000'
  target.write_bytes(sys.stdin.buffer.read());sys.exit(0)
@@ -34,6 +43,9 @@ if a[0]=='inspect':
  if not (s/'running').exists():sys.exit(1)
  fmt=a[a.index('--format')+1]
  print('healthy' if 'Health.Status' in fmt else a[-1].rsplit('-',1)[0] if 'Labels' in fmt else 'true')
+ sys.exit(0)
+if a[0]=='logs':
+ print(os.environ.get('FAKE_WEB_LOG',''),file=sys.stderr)
  sys.exit(0)
 if a[0]=='compose':
  if 'build' in a or 'pull' in a:print('pull access denied: unpublished local image',file=sys.stderr);sys.exit(9)
@@ -45,6 +57,9 @@ if a[0]=='compose':
   assert (s/'loaded').exists(),'fresh host has no image'
   assert '--no-build' in a and '--pull' in a and a[a.index('--pull')+1]=='never'
   (s/'running').touch()
+  if os.environ.get('FAKE_WEB_LOG'):
+   print('dependency failed to start: container dk-nas-reader-web is unhealthy', file=sys.stderr)
+   sys.exit(1)
  elif 'stop' in a or 'down' in a:(s/'running').unlink(missing_ok=True)
  sys.exit(0)
 raise SystemExit('unsupported Docker invocation: '+repr(a))
@@ -56,7 +71,7 @@ class NativeInstallTests(unittest.TestCase):
         self.root=Path(self.tmp.name)
         self.package=self.root/'package files';shutil.copytree(SOURCE,self.package)
         render_runtime_image(self.package/'app/docker',TEST_IMAGE)
-        self.data=self.root/'data files';self.data.mkdir()
+        self.data=self.root/'@appdata'/'dk-nas-reader';self.data.mkdir(parents=True)
         self.docs=self.root/'shared documents';self.docs.mkdir()
         self.state=self.root/'docker-state';self.state.mkdir()
         self.bin=self.root/'bin';self.bin.mkdir()
@@ -70,6 +85,7 @@ class NativeInstallTests(unittest.TestCase):
             'TRIM_TEMP_LOGFILE':str(self.root/'visible-error'),'TRIM_UID':'1000','TRIM_GID':'1000',
             'TRIM_DATA_SHARE_PATHS':str(self.docs),'wizard_port':'18765',
             'READER_SYSTEM_LOG_DIR':str(self.root/'root-owned-logs'),
+            'FAKE_DATA_HELPER':str(SOURCE.parents[1]/'backend'/'app'/'fnos_data.py'),
             'wizard_admin_password':'  QA install-password $safe  '}
         Path(self.env['TRIM_PKGTMP']).mkdir()
     def tearDown(self):self.tmp.cleanup()
@@ -164,5 +180,67 @@ class NativeInstallTests(unittest.TestCase):
         self.install();self.ok('main','start');self.ok('main','stop')
         self.assertEqual(host_file.read_text(),'host file must stay intact')
         self.assertEqual(host_file.stat().st_mode&0o777,0o644)
+
+    def test_sqlite_start_failure_explains_data_access_and_does_not_change_the_database(self):
+        database=self.data/'reader.sqlite3'
+        database.write_bytes(b'preserve my old database')
+        os.chown(database,1000,1000)
+        before=database.stat()
+        self.install()
+        self.env['FAKE_WEB_LOG']='sqlite3.OperationalError: unable to open database file'
+        failed=self.run_script('main','start')
+        self.assertNotEqual(failed.returncode,0)
+        message=Path(self.env['TRIM_TEMP_LOGFILE']).read_text()
+        self.assertIn('数据库无法打开',message)
+        self.assertIn('1000:1000',message)
+        self.assertIn(self.env['FAKE_WEB_LOG'],
+                      (Path(self.env['READER_SYSTEM_LOG_DIR'])/'lifecycle.log').read_text())
+        self.assertEqual(database.read_bytes(),b'preserve my old database')
+        self.assertEqual(database.stat().st_uid,before.st_uid)
+        self.assertEqual(database.stat().st_mode,before.st_mode)
+
+    def test_unrelated_container_failure_keeps_generic_start_error(self):
+        self.install()
+        self.env['FAKE_WEB_LOG']='bind: address already in use'
+        failed=self.run_script('main','start')
+        self.assertNotEqual(failed.returncode,0)
+        self.assertIn('书库服务启动失败',Path(self.env['TRIM_TEMP_LOGFILE']).read_text())
+
+    def test_retained_root_owned_database_can_restart_after_reinstall(self):
+        database=self.data/'reader.sqlite3'
+        database.write_bytes(b'old books and reading state')
+        database.chmod(0o600)
+        self.install()
+        self.ok('uninstall_init');self.ok('uninstall_callback')
+        self.assertEqual(database.stat().st_uid,0)
+        self.install();self.ok('main','start')
+        self.assertEqual(database.stat().st_uid,1000)
+        self.assertEqual(database.read_bytes(),b'old books and reading state')
+
+    def test_express_uninstall_purge_makes_reinstall_clean_and_preserves_originals(self):
+        database=self.data/'reader.sqlite3'
+        database.write_bytes(b'old records')
+        for folder in ('uploads','derived','mobile-incoming'):
+            (self.data/folder).mkdir()
+            (self.data/folder/'app-file').write_text('app data')
+        (self.data/'setup-token.txt').write_text('old setup token')
+        (self.docs/'original.pdf').write_bytes(b'original')
+        self.install()
+        self.env['wizard_reader_uninstall_data']='purge-reader-data'
+        self.ok('uninstall_init');self.ok('uninstall_callback')
+        self.assertEqual(list(self.data.iterdir()),[])
+        self.assertEqual((self.docs/'original.pdf').read_bytes(),b'original')
+        self.install()
+        self.assertTrue((self.data/'bootstrap-password').exists())
+
+    def test_uninstall_blocks_purge_when_the_library_points_inside_application_data(self):
+        database=self.data/'reader.sqlite3'
+        database.write_bytes(b'originals must be protected')
+        (self.data/'uploads').mkdir()
+        self.install()
+        self.env.update(wizard_reader_uninstall_data='purge-reader-data',
+                        wizard_library_root=str(self.data/'uploads'))
+        self.assertNotEqual(self.run_script('uninstall_init').returncode,0)
+        self.assertEqual(database.read_bytes(),b'originals must be protected')
 
 if __name__=='__main__':unittest.main(verbosity=2)

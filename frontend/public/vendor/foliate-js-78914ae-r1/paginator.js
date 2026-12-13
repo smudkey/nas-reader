@@ -219,6 +219,7 @@ class View {
     #column = true
     #size
     #layout = {}
+    inlineBounds = null
     constructor({ container, onExpand }) {
         this.container = container
         this.onExpand = onExpand
@@ -358,6 +359,7 @@ class View {
             const contentStart = this.#vertical ? 0
                 : this.#rtl ? rootRect.right - contentRect.right : contentRect.left - rootRect.left
             const contentSize = contentStart + contentRect[side]
+            this.inlineBounds = contentSize > contentStart ? [contentStart, contentSize] : null
             const pageCount = Math.ceil(contentSize / this.#size)
             const expandedSize = pageCount * this.#size
             this.#element.style.padding = '0'
@@ -486,6 +488,9 @@ export class Paginator extends HTMLElement {
                 }
             }
         }
+        :host([allow-portrait-spread]) #top:not(.vertical) {
+            --_max-column-count-portrait: var(--_max-column-count);
+        }
         #background {
             grid-column: 1 / -1;
             grid-row: 1 / -1;
@@ -494,6 +499,24 @@ export class Paginator extends HTMLElement {
             grid-column: 2 / 5;
             grid-row: 2;
             overflow: hidden;
+        }
+        #top[data-single-leaf] #background {
+            justify-self: center;
+            width: 50%;
+            border-radius: 3px;
+            box-shadow: var(--epub-paper-shadow, none);
+            pointer-events: none;
+        }
+        #top[data-single-leaf="left"] #container {
+            clip-path: inset(0 50% 0 0);
+            translate: 25% 0;
+        }
+        #top[data-single-leaf="right"] #container {
+            clip-path: inset(0 0 0 50%);
+            translate: -25% 0;
+        }
+        #top[data-single-leaf] :is(#header, #footer) {
+            visibility: hidden !important;
         }
         :host([flow="scrolled"]) #container {
             grid-column: 1 / -1;
@@ -548,6 +571,17 @@ export class Paginator extends HTMLElement {
             if (this.scrolled) {
                 if (this.#justAnchored) this.#justAnchored = false
                 else this.#afterScroll('scroll')
+            } else if (this.#view?.document?.body && !this.#touchScrolled && !this.#locked) {
+                // The browser can scroll an overflow:hidden container itself
+                // when bringing iframe text into view. Restore the page grid
+                // without invoking a gesture or turning to another chapter.
+                const { size, start, pages } = this
+                if (size <= 0 || pages < 3) return
+                const page = Math.max(1, Math.min(pages - 2, Math.round(start / size)))
+                const tolerance = Math.max(1, 1 / devicePixelRatio)
+                if (Math.abs(start - page * size) > tolerance
+                    || Math.abs(start - Math.abs(this.#scrollBounds?.[0] ?? 0)) > tolerance)
+                    this.#scrollToPage(page, 'page')
             }
         }, 250))
 
@@ -936,7 +970,30 @@ export class Paginator extends HTMLElement {
         return getVisibleRange(this.#view.document,
             this.start - size, this.end - size, this.#getRectMapper())
     }
+    #updateSingleLeaf() {
+        const bounds = this.#view.inlineBounds
+        let side
+        if (!this.scrolled && !this.#vertical && this.heads?.length === 2 && bounds) {
+            const start = (this.page - 1) * this.size
+            const middle = start + this.size / 2
+            const end = start + this.size
+            // Collapse only an empty leaf. Keep authored breaks and the exact
+            // underlying pagination, so CFI and page turns remain unchanged.
+            if (bounds[0] < end && bounds[1] > start) {
+                if (bounds[1] <= middle) side = this.#rtl ? 'right' : 'left'
+                else if (bounds[0] >= middle) side = this.#rtl ? 'left' : 'right'
+            }
+        }
+        if (side) {
+            this.#top.dataset.singleLeaf = side
+            this.setAttribute('data-single-leaf', side)
+        } else {
+            delete this.#top.dataset.singleLeaf
+            this.removeAttribute('data-single-leaf')
+        }
+    }
     #afterScroll(reason) {
+        this.#updateSingleLeaf()
         const range = this.#getVisibleRange()
         this.#lastVisibleRange = range
         // don't set new anchor if relocation was to scroll to anchor
@@ -1076,6 +1133,11 @@ export class Paginator extends HTMLElement {
         const index = this.sections.findLastIndex(section => section.linear !== 'no')
         return this.goTo({ index })
     }
+    get readingAnchor() {
+        const anchor = this.#anchor
+        return anchor?.startContainer
+            && anchor.startContainer.ownerDocument === this.#view?.document ? anchor : null
+    }
     getContents() {
         if (this.#view) return [{
             index: this.#index,
@@ -1096,8 +1158,10 @@ export class Paginator extends HTMLElement {
         } else $style.textContent = styles
 
         // NOTE: needs `requestAnimationFrame` in Chromium
-        requestAnimationFrame(() =>
-            this.#background.style.background = getBackground(this.#view.document))
+        requestAnimationFrame(() => {
+            if (this.#view?.document?.body)
+                this.#background.style.background = getBackground(this.#view.document)
+        })
 
         // needed because the resize observer doesn't work in Firefox
         this.#view?.document?.fonts?.ready?.then(() => this.#view?.expand())

@@ -57,6 +57,17 @@ export default function Library({books,counts,shelves,filter,onRefresh,onUpload,
  const home=filter==='all';
  const changePage=(value:number)=>{setPage(value);requestAnimationFrame(()=>{gridHeading.current?.scrollIntoView({block:'start'});gridHeading.current?.focus({preventScroll:true});});};
  const visible=libraryPage(results,page,pageSize);
+ const pageIds=visible.items.map(book=>book.id);
+ const selectedIds=new Set(selected);
+ const pageSelected=pageIds.length>0&&pageIds.every(id=>selectedIds.has(id));
+ const togglePageSelection=()=>setSelected(previous=>{
+  const next=new Set(previous);
+  if(pageIds.every(id=>next.has(id)))for(const id of pageIds)next.delete(id);
+  else for(const id of pageIds)next.add(id);
+  return [...next];
+ });
+ const selectBook=(id:string,checked:boolean)=>setSelected(previous=>
+  checked?[...new Set([...previous,id])]:previous.filter(value=>value!==id));
  useEffect(()=>{setSelected([]);setEditingOrder(false);setSearch('');setFormat('');setStatus('');if(filter==='reading')window.scrollTo(0,0);},[filter]);
  useEffect(()=>setPage(1),[filter,q,format,status,sort,pageSize,facet?.kind,facet?.value]);
  return <section className="page library">
@@ -94,10 +105,13 @@ export default function Library({books,counts,shelves,filter,onRefresh,onUpload,
    </div>
    <div className="library-result-meta">
     <span className="muted fine">全库 {counts.books} 本 · {counts.files} 个文件{counts.archives?` · ${counts.archives} 个归档`:''}</span>
-    {selected.length>0&&<div className="library-selection">
-     <strong>已选 {selected.length} 本</strong><button onClick={()=>setAdding(true)}>加入书单</button>
-     <BookRemovalAction ids={selected} removed={filter==='removed'} onDone={()=>{setSelected([]);onRefresh();}}/>
-     <button onClick={()=>setSelected([])}>取消选择</button>
+    {(pageIds.length>0||selected.length>0)&&<div className="library-selection">
+     {pageIds.length>0&&<button type="button" onClick={togglePageSelection}>{pageSelected?'取消本页全选':'全选本页'}</button>}
+     {selected.length>0&&<>
+      <strong aria-live="polite">已选 {selected.length} 本</strong><button onClick={()=>setAdding(true)}>加入书单</button>
+      <BookRemovalAction ids={selected} removed={filter==='removed'} onDone={()=>{setSelected([]);onRefresh();}}/>
+      <button onClick={()=>setSelected([])}>取消选择</button>
+     </>}
     </div>}
    </div>
    {filter==='removed'&&<p className="muted fine library-removed-hint">原文件、笔记和阅读记录保留。选择图书可恢复到书库。</p>}
@@ -111,7 +125,7 @@ export default function Library({books,counts,shelves,filter,onRefresh,onUpload,
       <p className="muted author" title={b.author}>{b.author||'作者待补充'}</p>
       <div className="book-bottom">
        <span>{[...new Set(b.versions.map(v=>v.format.toUpperCase()))].join(' / ')}</span>
-       <label className="book-select" title={'选择 '+b.title}><input aria-label={'选择 '+b.title} type="checkbox" checked={selected.includes(b.id)} onChange={e=>setSelected(s=>e.target.checked?[...s,b.id]:s.filter(x=>x!==b.id))}/></label>
+       <label className="book-select" title={'选择 '+b.title}><input aria-label={'选择 '+b.title} type="checkbox" checked={selectedIds.has(b.id)} onChange={e=>selectBook(b.id,e.currentTarget.checked)}/></label>
        <button className="text-button" onClick={()=>readBook(b,shelf?.id)}>阅读</button>
        <button className="icon-button" aria-label={b.favorite?'取消收藏':'收藏图书'} onClick={()=>run(api('/books/'+b.id,'PATCH',{favorite:!b.favorite}).then(onRefresh))}><Heart size={16} fill={b.favorite?'currentColor':'none'}/></button>
       </div>
@@ -122,6 +136,7 @@ export default function Library({books,counts,shelves,filter,onRefresh,onUpload,
       <thead><tr><th>书名</th><th>作者</th><th>出版社</th><th>出版年份</th><th>PDF 文件页数</th><th>状态</th><th>操作</th></tr></thead>
       <tbody>{visible.items.map(b=><tr key={b.id}>
        <td><div className="shelf-table-title">
+        <label className="book-select" title={'选择 '+b.title}><input aria-label={'选择 '+b.title} type="checkbox" checked={selectedIds.has(b.id)} onChange={e=>selectBook(b.id,e.currentTarget.checked)}/></label>
         {ranks&&<span className="shelf-book-rank" aria-label={`第 ${ranks.get(b.id)} 本`}>{ranks.get(b.id)}</span>}
         <a className="library-list-book" href={'#/book/'+b.id+shelfContextQuery(shelf?.id)}>
          <div className="library-list-cover" aria-hidden="true"><Cover book={b} small/></div><span>{b.title}</span>
@@ -132,7 +147,7 @@ export default function Library({books,counts,shelves,filter,onRefresh,onUpload,
       </tr>)}</tbody>
      </table>
     </div>}
-   <LibraryPager range={visible} onPage={changePage} onSize={setPageSize}/></section>{editingOrder&&shelf&&<Suspense fallback={<Loading/>}><ShelfOrderEditor key={shelf.id} shelf={shelf} books={books} statusNames={statusNames} onSaved={saved=>{onShelfChange(saved);setSort('recent');setPage(1);setEditingOrder(false);notify('阅读顺序已保存');}} onClose={()=>setEditingOrder(false)}/></Suspense>}{choosing&&shelf&&<AddExistingToShelf books={books} shelf={shelf} onSaved={onRefresh} onClose={()=>setChoosing(false)}/>} {adding&&<AddToShelf books={books.filter(b=>selected.includes(b.id))} shelves={shelves} onSaved={onRefresh} onClose={()=>setAdding(false)}/>}</section>;
+   <LibraryPager range={visible} onPage={changePage} onSize={setPageSize}/></section>{editingOrder&&shelf&&<Suspense fallback={<Loading/>}><ShelfOrderEditor key={shelf.id} shelf={shelf} books={books} statusNames={statusNames} onSaved={saved=>{onShelfChange(saved);setSort('recent');setPage(1);setEditingOrder(false);notify('阅读顺序已保存');}} onClose={()=>setEditingOrder(false)}/></Suspense>}{choosing&&shelf&&<AddExistingToShelf books={books} shelf={shelf} onSaved={onRefresh} onClose={()=>setChoosing(false)}/>} {adding&&<AddToShelf books={books.filter(b=>selectedIds.has(b.id))} shelves={shelves} onSaved={onRefresh} onClose={()=>setAdding(false)}/>}</section>;
 }
 export function BookDetail({book,shelves,onRefresh,onCoverChange,shelf}:{book:Book;shelves:Shelf[];onRefresh:()=>void;onCoverChange:(id:string,cover:BookCover)=>void;shelf?:Shelf}){
  const [editing,setEditing]=useState(false);

@@ -214,6 +214,46 @@ def backup_manual_covers(db):
             for row in db.execute("SELECT book_id,revision,source,page,version_id,jpeg FROM manual_covers")]
 
 
+def backup_automatic_covers(db):
+    return [{**dict(row), "jpeg": base64.b64encode(row["jpeg"]).decode("ascii")}
+            for row in db.execute("""SELECT c.version_id,v.hash,c.revision,c.jpeg FROM automatic_covers c
+                JOIN versions v ON v.id=c.version_id WHERE c.revision IS NOT NULL AND c.jpeg IS NOT NULL""")]
+
+
+def _checked_backup_jpeg(encoded, revision, source, page=None):
+    if not isinstance(encoded, str) or len(encoded) > 4 * ((JPEG_LIMIT + 2) // 3):
+        raise ValueError("备份封面格式无效")
+    jpeg = base64.b64decode(encoded, validate=True)
+    if len(jpeg) > JPEG_LIMIT or revision != _revision(source, page, jpeg):
+        raise ValueError("备份封面内容无效")
+    try:
+        with Image.open(io.BytesIO(jpeg), formats=("JPEG",)) as image:
+            if max(image.size) > MAX_SIDE:
+                raise ValueError("备份封面尺寸无效")
+            image.load()
+    except (OSError, EOFError, SyntaxError, Image.DecompressionBombError) as exc:
+        raise ValueError("备份封面内容无效") from exc
+    return jpeg
+
+
+def restore_automatic_covers(db, rows):
+    if not isinstance(rows, list):
+        raise ValueError("备份封面格式无效")
+    for row in rows:
+        if (not isinstance(row, dict) or set(row) != {"version_id", "hash", "revision", "jpeg"}
+                or not all(isinstance(value, str) for value in row.values())):
+            raise ValueError("备份封面格式无效")
+        # A merge may retain an existing version ID for the same file hash.
+        version = db.execute("SELECT id,format FROM versions WHERE hash=? AND format IN ('pdf','epub')",
+                             (row["hash"],)).fetchone()
+        if version:
+            jpeg = _checked_backup_jpeg(row["jpeg"], row["revision"], version["format"])
+            db.execute("""INSERT INTO automatic_covers(version_id,revision,jpeg) VALUES(?,?,?)
+                ON CONFLICT(version_id) DO UPDATE SET revision=excluded.revision,jpeg=excluded.jpeg,retry_after=NULL
+                WHERE automatic_covers.revision IS NULL OR automatic_covers.jpeg IS NULL""",
+                       (version["id"], row["revision"], jpeg))
+
+
 def restore_manual_covers(db, rows):
     if not isinstance(rows, list):
         raise ValueError("备份封面格式无效")
@@ -222,20 +262,10 @@ def restore_manual_covers(db, rows):
             raise ValueError("备份封面格式无效")
         bid, source, page, vid, encoded = (row[key] for key in ("book_id", "source", "page", "version_id", "jpeg"))
         if (not isinstance(bid, str) or source not in ("upload", "page")
-                or not isinstance(encoded, str) or len(encoded) > 4 * ((JPEG_LIMIT + 2) // 3)
                 or (source == "upload" and (page is not None or vid is not None))
                 or (source == "page" and (type(page) is not int or page < 1 or vid is not None and not isinstance(vid, str)))):
             raise ValueError("备份封面格式无效")
-        jpeg = base64.b64decode(encoded, validate=True)
-        if len(jpeg) > JPEG_LIMIT or row["revision"] != _revision(source, page, jpeg):
-            raise ValueError("备份封面内容无效")
-        try:
-            with Image.open(io.BytesIO(jpeg), formats=("JPEG",)) as image:
-                if max(image.size) > MAX_SIDE:
-                    raise ValueError("备份封面尺寸无效")
-                image.load()
-        except (OSError, EOFError, SyntaxError, Image.DecompressionBombError) as exc:
-            raise ValueError("备份封面内容无效") from exc
+        jpeg = _checked_backup_jpeg(encoded, row["revision"], source, page)
         if vid and not db.execute("SELECT 1 FROM versions WHERE id=? AND book_id=? AND format='pdf'", (vid, bid)).fetchone():
             vid = None  # The image remains useful when the original version is absent.
         db.execute("INSERT OR IGNORE INTO manual_covers(book_id,revision,source,page,version_id,jpeg) VALUES(?,?,?,?,?,?)",
@@ -264,6 +294,25 @@ def _original_cover_source(store, roots, version):
     return version_file(store, version, roots, prefer_derived=False, max_size=BOOK_SOURCE_LIMIT)
 
 
+def generate_automatic_cover(store, roots, version):
+    """Render one bounded preview without holding a database write lock."""
+    try:
+        path = _original_cover_source(store, roots, version)
+        jpeg = epub_cover(path) if version["format"] == "epub" else render_pdf_page(path, 1)
+        if jpeg:
+            _original_cover_source(store, roots, version)
+            return _revision(version["format"], None, jpeg), jpeg, None
+    except RendererUnavailable:
+        return None, None, int(time.time()) + RETRY_DELAY
+    except VersionFileError as exc:
+        # A remount or authorized rescan can make these source bytes accessible.
+        if exc.status in (403, 404, 409):
+            return None, None, int(time.time()) + RETRY_DELAY
+    except CoverError:
+        pass
+    return None, None, None
+
+
 def backfill_one(store, roots):
     """Claim at most one suitable source, never competing with foreground jobs."""
     tick = int(time.time())
@@ -286,23 +335,7 @@ def backfill_one(store, roots):
                           ON CONFLICT(version_id) DO UPDATE SET retry_after=excluded.retry_after
                           WHERE automatic_covers.retry_after<=?""", (version["id"], lease, tick)).rowcount:
             return False
-    jpeg = None
-    retry = None
-    try:
-        path = _original_cover_source(store, roots, version)
-        jpeg = epub_cover(path) if version["format"] == "epub" else render_pdf_page(path, 1)
-        if jpeg:
-            _original_cover_source(store, roots, version)
-    except RendererUnavailable:
-        retry = tick + RETRY_DELAY
-    except VersionFileError as exc:
-        jpeg = None
-        # A remount or authorized rescan can make these source bytes accessible.
-        if exc.status in (403, 404, 409):
-            retry = tick + RETRY_DELAY
-    except CoverError:
-        pass
-    revision = _revision(version["format"], None, jpeg) if jpeg else None
+    revision, jpeg, retry = generate_automatic_cover(store, roots, version)
     store.run("""UPDATE automatic_covers SET jpeg=?,revision=?,retry_after=?
                  WHERE version_id=? AND retry_after=?""", (jpeg, revision, retry, version["id"], lease))
     return True

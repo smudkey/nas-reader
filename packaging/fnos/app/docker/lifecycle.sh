@@ -72,6 +72,31 @@ reader_load_image() {
   reader_image_matches || reader_fail "运行镜像身份校验失败，实际 ID 已记录。日志：$READER_LOG"
 }
 reader_compose() { docker compose -p "$READER_PROJECT" -f "$TRIM_APPDEST/docker/docker-compose.yaml" "$@"; }
+reader_managed_data() {
+  local data
+  data="$(readlink -f -- "$TRIM_PKGVAR")" || return 1
+  [[ "$data" = /*/@appdata/"$READER_PROJECT" && "$data" != / ]] || return 1
+  printf '%s\n' "$data"
+}
+reader_data_task() {
+  # A single verified image and one writable mount; web and worker keep
+  # their regular unprivileged user. The helper edits only fixed app names.
+  docker run --rm --pull never --network none --user 0:0 --read-only \
+    --cap-drop ALL --cap-add CHOWN --cap-add FOWNER --cap-add DAC_OVERRIDE \
+    --security-opt no-new-privileges --volume "$1:/data:rw" \
+    --entrypoint python "$READER_IMAGE" /app/backend/app/fnos_data.py "$2" "$TRIM_UID" "$TRIM_GID"
+}
+reader_prepare_database() {
+  local data name
+  for name in reader.sqlite3 reader.sqlite3-wal reader.sqlite3-shm reader.sqlite3-journal; do
+    if [ -e "$TRIM_PKGVAR/$name" ] || [ -L "$TRIM_PKGVAR/$name" ]; then
+      data="$(reader_managed_data)" || reader_fail '无法核实飞牛应用数据目录，未调整数据库权限。'
+      reader_data_task "$data" repair >> "$READER_LOG" 2>&1 ||
+        reader_fail "无法安全修复书库数据库权限，未重建数据库。日志：$READER_LOG"
+      return
+    fi
+  done
+}
 reader_install() {
   reader_docker; reader_env check; reader_data; reader_load_image
   if [ ! -f "$TRIM_PKGVAR/reader.sqlite3" ]; then
@@ -95,8 +120,23 @@ finally:
 reader_start() {
   reader_docker; reader_env check; reader_data; reader_owned
   if ! reader_image_matches; then reader_load_image; fi
+  reader_prepare_database
+  local started project database_error
+  started="$(date +%s)"
   printf '%s\n' 'Starting NAS Reader' >> "$READER_LOG"
-  reader_compose up -d --no-build --pull never >> "$READER_LOG" 2>&1 || reader_fail "书库服务启动失败。日志：$READER_LOG"
+  if reader_compose up -d --no-build --pull never >> "$READER_LOG" 2>&1; then return; fi
+  # Identify failures from this start attempt on our own container. Do not
+  # read or change database files as host root to diagnose the failure.
+  project="$(docker inspect --format '{{ index .Config.Labels "com.docker.compose.project" }}' "$READER_WEB" 2>/dev/null || true)"
+  if [ "$project" = "$READER_PROJECT" ]; then
+    database_error="$(docker logs --since "$started" --tail 60 "$READER_WEB" 2>&1 |
+      grep -m1 -E 'sqlite3\.OperationalError: (unable to open database file|attempt to write a readonly database)' || true)"
+    if [ -n "$database_error" ]; then
+      printf '%s\n' "$database_error" >> "$READER_LOG"
+      reader_fail "书库数据库无法打开。请检查应用数据目录及 reader.sqlite3 文件是否允许应用用户 $TRIM_UID:$TRIM_GID 读写。日志：$READER_LOG"
+    fi
+  fi
+  reader_fail "书库服务启动失败。日志：$READER_LOG"
 }
 reader_stop() {
   reader_docker; reader_env; reader_data; reader_owned
@@ -113,4 +153,15 @@ reader_remove() {
   reader_docker; reader_env; reader_data; reader_owned
   reader_compose down >> "$READER_LOG" 2>&1 || reader_fail "清理书库容器失败。日志：$READER_LOG"
   # Never remove bind directories, original books, images or data volumes here.
+}
+reader_purge_data() {
+  local data library value
+  data="$(reader_managed_data)" || reader_fail '无法核实飞牛应用数据目录，已保留数据。'
+  for value in "$READER_LIBRARY_ROOT_1" "$READER_LIBRARY_ROOT_2"; do
+    library="$(readlink -f -- "$value" || true)"
+    case "$library" in "$data"|"$data"/*) reader_fail '原书目录与应用数据目录重叠，已保留数据。';; esac
+  done
+  if ! reader_image_matches; then reader_load_image; fi
+  reader_data_task "$data" purge >> "$READER_LOG" 2>&1 ||
+    reader_fail "应用数据清理未完成。日志：$READER_LOG"
 }

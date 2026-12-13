@@ -1,10 +1,9 @@
 import {useEffect,useRef,useState} from 'react';
-import * as pdfjs from 'pdfjs-dist';
-import workerUrl from 'pdfjs-dist/build/pdf.worker.min.mjs?url';
+import type * as pdf from 'pdfjs-dist';
+import {constrainedPdf,loadPdf,pdfjs} from './pdfEngine';
 import './pdfTextLayer.css';
 import {notify,type Note} from './api';
 import {findPdfInk,fitPdfScale,pdfUncropped,type PdfCrop,type PdfFit} from './pdfLayout';
-pdfjs.GlobalWorkerOptions.workerSrc=workerUrl;
 type Props={versionId:string;localFile?:string;page:number;zoom:number;region:boolean;notes:Note[];onRegion:(rect:number[])=>void;onReady?:()=>void;fit?:PdfFit;crop?:boolean};
 export default function PdfPage({versionId,localFile,page,zoom,region,notes,onRegion,onReady,fit='width',crop=false}:Props){
  const outer=useRef<HTMLDivElement>(null),canvas=useRef<HTMLCanvasElement>(null),layer=useRef<HTMLDivElement>(null);
@@ -12,8 +11,12 @@ export default function PdfPage({versionId,localFile,page,zoom,region,notes,onRe
  const [busy,setBusy]=useState(true),[error,setError]=useState(''),[drag,setDrag]=useState<number[]|null>(null);
  const origin=useRef<number[]|null>(null),crops=useRef(new Map<number,PdfCrop>());
  const readyCallback=useRef(onReady);readyCallback.current=onReady;
- const [document,setDocument]=useState<pdfjs.PDFDocumentProxy|null>(null);
- const previousRender=useRef<ReturnType<pdfjs.PDFPageProxy['render']>|undefined>(undefined);
+ const previousRender=useRef<ReturnType<pdf.PDFPageProxy['render']>|undefined>(undefined);
+ const source=localFile||'/api/versions/'+versionId+'/file';
+ const [compatSource,setCompatSource]=useState(''),[retry,setRetry]=useState(0);
+ const compatibility=compatSource===source;
+ const [opened,setOpened]=useState<{pdf:pdf.PDFDocumentProxy;source:string;compatibility:boolean;retry:number}|null>(null);
+ const document=opened?.source===source&&opened.compatibility===compatibility&&opened.retry===retry?opened.pdf:null;
  useEffect(()=>{
   const element=outer.current,host=element?.parentElement;if(!element||!host)return;
   const obs=new ResizeObserver(()=>{
@@ -26,14 +29,14 @@ export default function PdfPage({versionId,localFile,page,zoom,region,notes,onRe
   return()=>obs.disconnect();
  },[fit]);
  useEffect(()=>{
-  let alive=true;setDocument(null);setBusy(true);setError('');crops.current.clear();
-  const loading=pdfjs.getDocument({url:localFile||'/api/versions/'+versionId+'/file',enableXfa:false});
-  loading.promise.then(value=>{if(alive)setDocument(value);}).catch(error=>{if(alive){setError('PDF 文件未载入：'+error.message);setBusy(false);}});
-  return()=>{alive=false;void loading.destroy();};
- },[versionId,localFile]);
+  let alive=true;setOpened(null);setBusy(true);setError('');crops.current.clear();
+  const loading=loadPdf(source,{local:!!localFile,compatibility});
+  loading.promise.then(value=>{if(alive)setOpened({pdf:value,source,compatibility,retry});}).catch(error=>{if(alive){setError('PDF 文件未载入：'+error.message);setBusy(false);}});
+  return()=>{alive=false;void loading.destroy().catch(()=>{});};
+ },[source,localFile,compatibility,retry]);
  useEffect(()=>{
   if(!document)return;
-  let alive=true,render:ReturnType<pdfjs.PDFPageProxy['render']>|undefined,cropTask:ReturnType<pdfjs.PDFPageProxy['render']>|undefined,textLayer:pdfjs.TextLayer|undefined;
+  let alive=true,render:ReturnType<pdf.PDFPageProxy['render']>|undefined,cropTask:ReturnType<pdf.PDFPageProxy['render']>|undefined,textLayer:pdf.TextLayer|undefined;
   setBusy(true);setError('');
   const draw=async()=>{
    await previousRender.current?.promise.catch(()=>{});
@@ -45,37 +48,47 @@ export default function PdfPage({versionId,localFile,page,zoom,region,notes,onRe
     const sample=pdfPage.getViewport({scale:280/Math.max(base.width,base.height)});
     const thumbnail=canvas.current!.ownerDocument.createElement('canvas');
     thumbnail.width=Math.ceil(sample.width);thumbnail.height=Math.ceil(sample.height);
-    cropTask=pdfPage.render({canvas:thumbnail,viewport:sample,background:'#fff'});
-    await cropTask.promise;if(!alive)return;
-    const pixels=thumbnail.getContext('2d',{willReadFrequently:true})?.getImageData(0,0,thumbnail.width,thumbnail.height);
-    ink=(pixels&&findPdfInk(pixels.data,thumbnail.width,thumbnail.height))||pdfUncropped;
+    ink=pdfUncropped;
+    try{
+     cropTask=pdfPage.render({canvas:thumbnail,viewport:sample,background:'#fff'});
+     await cropTask.promise;if(!alive)return;
+     const pixels=thumbnail.getContext('2d',{willReadFrequently:true})?.getImageData(0,0,thumbnail.width,thumbnail.height);
+     ink=(pixels&&findPdfInk(pixels.data,thumbnail.width,thumbnail.height))||pdfUncropped;
+    }catch{if(!alive)return;}
+    finally{thumbnail.width=0;thumbnail.height=0;}
     if(crops.current.size>=300)crops.current.clear();
     crops.current.set(page,ink);
    }
    const scale=fitPdfScale({w:base.width*ink.w,h:base.height*ink.h},space.w-2,space.h-2,fit)*zoom;
    const view=pdfPage.getViewport({scale});const cv=canvas.current!;
-   const density=Math.min(devicePixelRatio,Math.sqrt(30_000_000/(view.width*view.height)),8192/Math.max(view.width,view.height));
+   const mobile=constrainedPdf(),budget=compatibility?3_200_000:mobile?7_000_000:30_000_000;
+   const edge=compatibility?3072:mobile?4096:8192;
+   const density=Math.min(devicePixelRatio,Math.sqrt(budget/(view.width*view.height)),edge/Math.max(view.width,view.height));
    setSize({w:view.width,h:view.height,crop:ink});
    cv.width=Math.max(1,Math.floor(view.width*density));cv.height=Math.max(1,Math.floor(view.height*density));cv.style.width=view.width+'px';cv.style.height=view.height+'px';
    const container=layer.current!;container.innerHTML='';container.style.setProperty('--scale-factor',String(scale));container.style.setProperty('--total-scale-factor',String(scale));
    render=pdfPage.render({canvas:cv,viewport:view,transform:[density,0,0,density,0,0]});previousRender.current=render;
    await render.promise;if(!alive)return;
-   const textContentSource=await pdfPage.getTextContent();if(!alive)return;
-   textLayer=new pdfjs.TextLayer({textContentSource,container,viewport:view});await textLayer.render();
-   if(alive){
-    container.querySelectorAll('span').forEach((item,index)=>item.setAttribute('data-word-anchor','pdf:p'+page+':s'+index));
-    setBusy(false);readyCallback.current?.();
-   }
+   setBusy(false);readyCallback.current?.();
+   try{
+    const textContentSource=await pdfPage.getTextContent();if(!alive)return;
+    textLayer=new pdfjs.TextLayer({textContentSource,container,viewport:view});await textLayer.render();
+    if(alive)container.querySelectorAll('span').forEach((item,index)=>item.setAttribute('data-word-anchor','pdf:p'+page+':s'+index));
+   }catch{/* A page can still be read when its optional selection layer fails. */}
   };
-  void draw().catch(error=>{if(alive&&error.name!=='RenderingCancelledException'){setError('PDF 页面未载入：'+error.message);setBusy(false);}});
+  void draw().catch(error=>{
+   if(!alive||error.name==='RenderingCancelledException')return;
+   if(!compatibility){setCompatSource(source);return;}
+   setError('PDF 页面未载入：'+error.message);setBusy(false);
+  });
   return()=>{alive=false;cropTask?.cancel();render?.cancel();textLayer?.cancel();};
- },[document,page,space,zoom,crop,fit]);
+ },[document,page,space,zoom,crop,fit,source,compatibility]);
  const point=(e:React.PointerEvent)=>{const r=e.currentTarget.getBoundingClientRect();return [Math.max(0,Math.min(1,(e.clientX-r.left)/r.width)),Math.max(0,Math.min(1,(e.clientY-r.top)/r.height))];};
  const rectangle=(a:number[],b:number[])=>[Math.min(a[0],b[0]),Math.min(a[1],b[1]),Math.abs(a[0]-b[0]),Math.abs(a[1]-b[1])];
  const {w,h,crop:bounds}=size;
  return <div ref={outer} className={'pdf-outer'+(fit==='page'?' pdf-fit-page':'')} aria-busy={busy}>
   {busy&&<div className="loading pdf-render-progress" role="status">正在载入原第 {page} 页…</div>}
-  {error&&<p role="alert" className="error">{error}</p>}
+  {error&&<p role="alert" className="error">{error} <button type="button" onClick={()=>setRetry(value=>value+1)}>重试</button></p>}
   <div className="pdf-crop-window" style={{width:w*bounds.w,height:h*bounds.h}} data-cropped={bounds!==pdfUncropped?'true':'false'}>
    <div className="pdf-page" data-pdf-page style={{position:'absolute',margin:0,left:-w*bounds.x,top:-h*bounds.y,width:w,height:h}}>
     <canvas ref={canvas}/><div ref={layer} className="textLayer"/>

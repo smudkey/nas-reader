@@ -2,9 +2,9 @@
 
 NAS 书库是一款自托管的私人电子书管理与阅读工具。把 NAS 上的藏书整理成可搜索的书库，在电脑、平板或手机上阅读；Android 客户端也可独立使用，导入或下载的书断网照样能读。
 
-**当前版本：1.2.14 · 作者：Dong Kuifeng**
+**当前版本：1.2.17 修订版（r2） · 作者：Dong Kuifeng**
 
-[下载 Android APK](../../releases/latest/download/nas-reader-android-1.2.14.apk) · [查看发行说明与 SHA-256](../../releases/latest) · [部署和构建](docs/install-and-build.md)
+[下载 Android APK](../../releases/download/v1.2.17-r2/nas-reader-android-1.2.17-r2.apk) · [查看发行说明与 SHA-256](../../releases/tag/v1.2.17-r2) · [部署和构建](docs/install-and-build.md)
 
 ![NAS 书库网页版首页，展示最近阅读、全部图书和真实封面缩略图](docs/screenshots/library.png)
 
@@ -33,7 +33,7 @@ NAS 书库是一款自托管的私人电子书管理与阅读工具。把 NAS �
 
 ## 开始使用
 
-**Android**：下载 APK 后安装。打开应用即可导入本地图书；如需连接书库，在右下角「设置」填写 NAS 书库地址。最低安装系统为 Android 6.0，建议更新 Android System WebView。同签名旧版本可直接覆盖升级。
+**Android**：下载 APK 后安装。打开应用即可导入本地图书；如需连接书库，在右下角「设置」填写 NAS 书库地址和密码，登录后会回到手机版书库。使用下载图标可逐本保存供离线阅读。最低安装系统为 Android 6.0，建议更新 Android System WebView。同签名旧版本可直接覆盖升级。
 
 **iOS**：仓库仅提供 iOS 工程。由于没有 macOS 环境，无法构建 Apple 客户端。
 
@@ -43,7 +43,7 @@ NAS 书库是一款自托管的私人电子书管理与阅读工具。把 NAS �
 2. **下载源码并创建配置。** 在 NAS 上选择存放项目的目录，执行：
 
    ```sh
-   git clone --branch v1.2.14 https://github.com/smudkey/nas-reader.git
+   git clone --branch v1.2.17-r2 https://github.com/smudkey/nas-reader.git
    cd nas-reader
    cp .env.example .env
    ```
