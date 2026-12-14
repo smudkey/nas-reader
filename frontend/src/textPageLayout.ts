@@ -1,3 +1,4 @@
+import {paintMarkdown,type SheetTarget} from './markdownBook';
 import {findPageBlock,firstOffsetOnPage,type PassageMark} from './textPagination';
 import type {TextMatch} from './readerSearch';
 import type {StructuredTextBlock} from './textStructure';
@@ -15,13 +16,14 @@ function visiblePrefix(block:StructuredTextBlock){
 
 function appendSourceText(element:HTMLElement,doc:Document,block:StructuredTextBlock,slice:TextSlice,marks:TextMarks,search?:TextMatch){
  const current=search?.section===block.section&&search.paragraph===block.paragraph?search:undefined;
- const append=(node:HTMLElement,start:number,end:number)=>{
+ const write=(node:HTMLElement,start:number,end:number)=>{
   const left=Math.max(start,current?.offset??end),right=Math.min(end,current?current.offset+current.length:start);
   if(left>=right){node.append(block.text.slice(start,end));return;}
   if(left>start)node.append(block.text.slice(start,left));
   const result=doc.createElement('span');result.dataset.searchHit='';result.textContent=block.text.slice(left,right);node.append(result);
   if(right<end)node.append(block.text.slice(right,end));
  };
+ const append=(node:HTMLElement,a:number,b:number)=>block.markdown?paintMarkdown(node,block,a,b,write):write(node,a,b);
  const prefix=Math.min(slice.end,Math.max(slice.start,visiblePrefix(block)));
  if(prefix>slice.start){
   const syntax=doc.createElement('span');syntax.className='text-source-syntax';syntax.style.display='none';syntax.textContent=block.text.slice(slice.start,prefix);element.append(syntax);
@@ -32,6 +34,7 @@ function appendSourceText(element:HTMLElement,doc:Document,block:StructuredTextB
   if(to<=from)continue;
   if(from>cursor)append(element,cursor,from);
   const mark=doc.createElement('mark');
+  if(note.color)mark.dataset.color=note.color;
   if(note.remark)mark.title=note.remark;
   if(note.important)mark.dataset.important='';
   append(mark,from,to);element.append(mark);cursor=to;
@@ -61,7 +64,7 @@ function styleWrapper(element:HTMLElement,target:HTMLElement,blocks:readonly Str
  const endsGroup=slice.end===block.text.length&&!sameGroup(block,blocks[slice.block+1]);
  element.style.fontSize=`${block.fontScale??1}em`;
  element.style.marginTop=`${continued?0:block.spaceBefore??0}em`;
- element.style.marginBottom=`${endsGroup?block.spaceAfter??.8:0}em`;
+ element.style.marginBottom=`calc(${endsGroup?block.spaceAfter??.8:0}em * var(--paragraph-scale,1))`;
  element.style.textIndent='0';
  if(block.align)element.style.textAlign=block.align;
  if(block.insetStart)element.style.marginInlineStart=`min(${block.insetStart}em, 12%)`;
@@ -78,27 +81,77 @@ function styleWrapper(element:HTMLElement,target:HTMLElement,blocks:readonly Str
  }
 }
 
+export const tableData=new WeakMap<HTMLButtonElement,SheetTarget>();
+
 function paintSlices(target:HTMLElement,blocks:readonly StructuredTextBlock[],marks:TextMarks,slices:readonly TextSlice[],search?:TextMatch){
  const fragment=target.ownerDocument.createDocumentFragment();
  const doc=target.ownerDocument;
  let wrapper:HTMLElement|undefined,previous:TextSlice|undefined,lastVisible:TextSlice|undefined,hasVisible=false,wrapperScale=1;
  const finish=()=>{if(wrapper&&!hasVisible)wrapper.style.display='none';};
  for(const slice of slices){
-  const block=blocks[slice.block],source=sliceElement(doc,block,slice,marks,search);
+  const block=blocks[slice.block],row=block.markdown?.row;
+  if(row){
+   finish();wrapper=undefined;previous=undefined;
+   const last=fragment.lastElementChild;
+   const table=last?.tagName==='TABLE'&&(last as HTMLElement).dataset.group===row.key?
+    last as HTMLTableElement:doc.createElement('table');
+   if(!table.parentNode){
+    table.className='md-table';table.dataset.group=row.key;fragment.append(table);
+
+    table.setAttribute('aria-label','展开完整表格，共 '+(row.matrix.length-1)+' 行');
+    // Each row carries its own labels on narrow pages. Never inject an
+    // unmeasured header at the beginning of a continuation page.
+    if(row.labels.length>4)table.classList.add('md-wide');
+    if(row.labels.length>10)table.classList.add('md-extra-wide');
+    table.style.setProperty('--md-columns',String(row.labels.length));
+   }
+   const tr=(row.heading?table.createTHead():table.tBodies[0]??table.createTBody()).insertRow();
+   tr.dataset.readingBlock='';tr.dataset.sourceBlock=String(slice.block);tr.dataset.sourceStart=String(slice.start);
+   tr.dataset.section=String(block.section);tr.dataset.paragraph=String(block.paragraph);
+   let pos=0;
+   row.cells.forEach(([from,to],i)=>{
+    const cell=doc.createElement(row.heading?'th':'td');
+    if(row.heading)cell.setAttribute('scope','col');
+    cell.dataset.label=row.labels[i];cell.style.textAlign=row.align[i]??'left';tr.append(cell);
+    const syntax=(a:number,z:number)=>{
+     const text=block.text.slice(Math.max(slice.start,a),Math.min(slice.end,z));
+     if(text){const span=doc.createElement('span');span.className='text-source-syntax';span.hidden=true;span.textContent=text;cell.append(span);}
+    };
+    if(i===0){
+     // Keep the action's text outside source coordinates for notes and TTS.
+     const action=doc.createElement('button');
+     action.type='button';action.className='sheet-open';
+     action.setAttribute('aria-label','查看全表'+(row.index?'，第 '+row.index+' 行':''));
+     tableData.set(action,{matrix:row.matrix,row:row.index});
+     cell.append(action);
+    }
+    syntax(pos,from);
+    const start=Math.max(from,slice.start),end=Math.min(to,slice.end);
+    if(end>start)appendSourceText(cell,doc,block,{block:slice.block,start,end},marks,search);
+    pos=to;
+    if(i===row.cells.length-1)syntax(to,block.text.length);
+   });
+   continue;
+  }
+  if(block.hidden&&blocks[slice.block-1]?.markdown?.row)continue;
+  const source=sliceElement(doc,block,slice,marks,search);
   const joined=wrapper&&previous&&previous.block+1===slice.block&&sameGroup(blocks[previous.block],block);
   if(!joined){
    finish();hasVisible=false;lastVisible=undefined;wrapperScale=block.fontScale??1;
    if(block.kind==='heading'){
     wrapper=doc.createElement(`h${Math.max(1,Math.min(6,block.level??1))}`);
     wrapper.className='text-reflow-heading';
+    if(block.group==='book-title')wrapper.classList.add('front-title');
+    if((block.level===1||block.level===2&&block.paragraph===0)&&block.paragraph>=0&&!slice.start&&block.section>0&&!block.figure&&!target.classList.contains('pdf-continuous'))wrapper.classList.add('chapter-start');
    }else{
     wrapper=doc.createElement(block.kind==='quote'?'blockquote':block.kind==='code'?'pre':'p');
     wrapper.className=block.kind==='paragraph'?'text-source-paragraph':`text-reflow-${block.kind}`;
    }
+   if(block.markdown?.footnote)wrapper.classList.add('md-footnote');
    styleWrapper(wrapper,target,blocks,slice);fragment.append(wrapper);
   }else{
    const endsGroup=slice.end===block.text.length&&!sameGroup(block,blocks[slice.block+1]);
-   wrapper!.style.marginBottom=`${endsGroup?block.spaceAfter??.8:0}em`;
+   wrapper!.style.marginBottom=`calc(${endsGroup?block.spaceAfter??.8:0}em * var(--paragraph-scale,1))`;
   }
   if(lastVisible&&!block.hidden){
     const before=blocks[lastVisible.block].text.slice(lastVisible.start,lastVisible.end),after=block.text.slice(Math.max(slice.start,visiblePrefix(block)),slice.end);
@@ -110,6 +163,17 @@ function paintSlices(target:HTMLElement,blocks:readonly StructuredTextBlock[],ma
   source.style.fontSize=`${(block.fontScale??1)/wrapperScale}em`;
   if(block.weight!==undefined)source.style.fontWeight=String(block.weight);
   if(block.italic!==undefined)source.style.fontStyle=block.italic?'italic':'normal';
+  if(!slice.start&&(block.figure||block.missing&&target.classList.contains('pdf-continuous'))){
+   const cue=doc.createElement('button');
+   cue.className='inline-figure';cue.type='button';
+   cue.dataset.originalPage=String(block.section+1);
+   cue.dataset.bounds=JSON.stringify(block.figure??[0,0,1,1]);
+   cue.setAttribute('aria-label','放大原第 '+(block.section+1)+' 页图表');
+   const image=doc.createElement('canvas');image.setAttribute('aria-hidden','true');cue.append(image);
+   cue.dataset.caption='原第 '+(block.section+1)+' 页 · 点按放大';
+   wrapper!.append(cue);
+   wrapper!.classList.add('with-figure');
+  }
   wrapper!.append(source);
   if(!block.hidden){hasVisible=true;lastVisible=slice;}
   previous=slice;
@@ -155,13 +219,14 @@ export function measureTextWindow(article:HTMLElement,blocks:readonly Structured
     for(let node=walker.nextNode();node;node=walker.nextNode()){const length=node.textContent?.length||0;if(length)texts.push({node,start:offset,length});offset+=length;}
     runs.set(element,texts);
    }
-   const run=texts.find(run=>offset<run.start+run.length)||texts.at(-1);if(!run)return null;
+   const displayed=(run:{node:Node})=>!run.node.parentElement?.closest('.text-source-syntax');
+   const run=texts.find(run=>offset<run.start+run.length&&displayed(run))||texts.filter(displayed).at(-1);if(!run)return null;
    const at=Math.max(0,Math.min(run.length-1,offset-run.start)),range=article.ownerDocument.createRange();range.setStart(run.node,at);range.setEnd(run.node,at+1);return range;
   };
   const starts:TextCursor[]=[originStart];
   for(let page=1;page<count;page++){
    const entry=findPageBlock(entries,page);if(!entry)continue;
-   const offset=firstOffsetOnPage(entry.slice.end-entry.slice.start,page,offset=>{
+   const offset=entry.element.tagName==='TR'&&entry.first===page?0:firstOffsetOnPage(entry.slice.end-entry.slice.start,page,offset=>{
     const range=rangeAt(entry.element,offset);return range?column(range.getBoundingClientRect()):page;
    });
    const cursor=normalizeCursor(blocks,{block:entry.slice.block,offset:entry.slice.start+offset});

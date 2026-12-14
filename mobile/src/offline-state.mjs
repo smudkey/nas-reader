@@ -63,13 +63,34 @@ export function chooseProgress(state,keepPhone,id){
 }
 
 export function hasChanges(state){
- return Boolean(state?.draft||state?.sending||state?.conflict||state?.notes.length||state?.shelfAdds?.length||state?.importTarget&&!state.syncTarget);
+ return Boolean(state?.draft||state?.sending||state?.conflict||state?.notes?.length||state?.shelfAdds?.length||state?.importTarget&&!state.syncTarget);
+}
+
+export function canEraseRecords(state){
+ // A purely offline import has no server to upload to. Its empty import
+ // placeholder alone must not prevent the owner from deleting an unread book.
+ if(!state)return false;
+ return !hasChanges(state.importTarget&&!state.importTarget.origin&&!state.importTarget.library
+  ?{...state,importTarget:null}:state);
+}
+
+export function canReleaseFile(entry,state){
+ return !entry.released&&!!state&&(!entry.local||!!state.syncTarget||
+  (!state.importTarget?.origin&&!state.importTarget?.library&&!state.shelfAdds?.length));
 }
 
 export function visibleNotes(state){
  const current=new Map(state.remoteNotes.map(note=>[note.id,note]));
  for(const entry of [...state.notes].reverse())current.set(entry.note.id,entry.note);
  return [...current.values()];
+}
+
+export function undoHighlight(state,id){
+ const pending=state.notes.find(item=>item.id===id);
+ if(!pending||pending.note.kind!=='highlight'||pending.note.note||pending.note.revision!==1||
+    state.notes.some(item=>item.value?.target===id)||state.remoteNotes.some(note=>note.id===id))
+  throw new Error('标记已修改或已同步，已保留最新记录。');
+ return {...state,notes:state.notes.filter(item=>item!==pending)};
 }
 
 export function editNote(state,target,text,id,updated){
@@ -99,7 +120,7 @@ export function applyNote(state,operation,result){
 }
 
 export function downloadedFor(books,source,bookId){
- return books.filter(entry=>{const target=entry.state?.syncTarget;
+ return books.filter(entry=>{if(entry.released)return false;const target=entry.state?.syncTarget;
   return target?target.origin===source.origin&&target.library===source.library&&target.book===bookId:
    entry.origin===source.origin&&entry.library===source.library&&entry.book.id===bookId;
  });

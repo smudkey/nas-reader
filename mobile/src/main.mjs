@@ -6,6 +6,9 @@ import {version} from '../package.json';
 
 const reader=registerPlugin('NasReader'),form=document.querySelector('#connect-form'),address=document.querySelector('#address');
 const http=document.querySelector('#allow-http'),options=document.querySelector('#connection-options'),status=document.querySelector('#status');
+const username=document.querySelector('#nas-username');
+username.value=localStorage.getItem('reader:username')||'admin';
+username.addEventListener('focus',()=>username.select());
 const password=document.querySelector('#nas-password');
 const badge=document.querySelector('#nas-status'),buttons=[...form.querySelectorAll('button')];
 document.querySelector('#app-version').textContent=version;
@@ -74,9 +77,15 @@ async function check(load=false){
   if(load&&origin&&!address.value)fill(origin);
   if(!origin){label('尚未设置');return;}
   label('检查登录状态…');
-  await reader.offlineRequest({path:'/api/mobile/identity'});
+  const {value:identity}=await reader.offlineRequest({path:'/api/mobile/identity'});
   if(ticket!==checking)return;
-  label('已登录 NAS','connected');
+  const personal=identity.role==='reader';
+  if((personal?identity.library:'')!==(localStorage.getItem('reader:partition')||'')){
+   label('请重新登录以切换书库账号','login');return;
+  }
+  taskButton.disabled=personal;backupButton.disabled=personal||!android;
+  if(personal){taskStatus.textContent='扫描与上传由管理员操作。';backupStatus.textContent='仅管理员可维护公共书库。';}
+  label('已登录 · '+(identity.username||'admin')+(personal?'（读者）':'（管理员）'),'connected');
   import('./offline-client.mjs').then(module=>module.syncOffline()).catch(()=>{});
  }catch(error){
   if(ticket===checking){const needsLogin=String(error.code)==='401';label(needsLogin?'尚未登录':'暂不可用',needsLogin?'local':'unavailable');}
@@ -106,7 +115,13 @@ form.addEventListener('submit',async event=>{
   if(login){
    const supplied=password.value;
    password.value='';
-   await reader.loginNas({origin,allowHttp:http.checked,password:supplied});
+   const name=username.value.trim().toLowerCase();
+   if(!name)throw Error('请输入书库账号。');
+   await reader.loginNas({origin,allowHttp:http.checked,username:name,password:supplied});
+   const {value:identity}=await reader.offlineRequest({path:'/api/mobile/identity'});
+   if((identity.username||'admin')!==name)throw Error('当前登录账号不符。切换账号请填写密码并确认 NAS 已升级。');
+   localStorage.setItem('reader:partition',identity.role==='reader'?identity.library:'');
+   localStorage.setItem('reader:username',name);
    saveMode('nas');
    location.replace('/index.html#library');
    return;
@@ -117,7 +132,7 @@ form.addEventListener('submit',async event=>{
  }catch(error){
   if(login&&String(error.code)==='401'){
    password.setAttribute('aria-invalid','true');password.focus();
-   message(error.message==='密码不正确'?'密码不正确，请重新输入。':'请填写正确的书库密码后登录。',true);
+   message('账号或密码不正确，或账户已停用。',true);
   }else message(error.message||'无法连接 NAS，已保留本机书库。',true);
  }finally{if(submit)submit.textContent=caption;for(const button of buttons)button.disabled=false;void check();}
 });

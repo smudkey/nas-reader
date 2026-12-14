@@ -428,7 +428,8 @@ def add_cover_routes(router: APIRouter, store, roots, *, library=None):
     if library is not None:
         @router.get("/cover/{bid}")
         def mobile_cover(bid: str):
-            return _mobile_cover(library, _get_cover(store, bid))
+            from .accounts import library_id
+            return _mobile_cover(library_id(library), _get_cover(store, bid))
 
         @router.post("/cover/{bid}")
         async def change_mobile_cover(bid: str, request: Request):

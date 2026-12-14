@@ -19,6 +19,22 @@ export function groupNoteBooks<T extends NoteBookRecord>(rows:readonly NoteBookR
 
 const normalize=(value:string)=>value.normalize('NFKC').trim().toLocaleLowerCase();
 export const titleMatches=(title:string,query:string)=>normalize(title).includes(normalize(query));
+export function matchesNote(note:NoteBookRecord,query:string,kind:string){
+ const matches=kind==='all'||kind==='important'&&!!note.important||
+  kind==='annotated'&&!!note.note?.trim()||kind===note.kind;
+ return matches&&(!query.trim()||[note.note,note.quote].some(value=>value&&titleMatches(value,query)));
+}
+
+export function searchNotebooks<T extends NoteBookRecord>(groups:ReturnType<typeof groupNoteBooks<T>>,query:string,kind:string){
+ return groups.flatMap(group=>{
+  const whole=titleMatches(group.title,query)||titleMatches(group.author??'',query);
+  const rows=group.rows.filter(row=>matchesNote(row.note,whole?'':query,kind));
+  return rows.length?[{...group,rows,whole}]:[];
+ });
+}
+
+export const notesMarkdown=(rows:readonly NoteBookRow[])=>rows.map(({title,note})=>
+ `## ${title}\n\n${note.quote?'> '+note.quote.replaceAll('\n','\n> ')+'\n\n':''}${note.note||''}\n\n${[noteKind(note.kind),note.page?'第 '+note.page+' 页 / 节':'',note.updated].filter(Boolean).join(' · ')}`).join('\n\n---\n\n');
 export function noteBookHref(base:string,book?:string,note?:string){
  const params=new URLSearchParams();
  if(book)params.set('book',book);

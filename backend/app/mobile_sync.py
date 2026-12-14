@@ -9,10 +9,11 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
 from .covers import add_cover_routes
-from .storage import now, unpack, uid
+from .accounts import current_reader, library_id
+from .storage import now, unpack, uid, record_completion
 
 ID = r"^[0-9a-f]{32}$"
-PROGRESS_FIELDS = {"section", "mode", "scroll", "cfi", "fraction", "textAnchor", "completed", "restart"}
+PROGRESS_FIELDS = {"section", "mode", "scroll", "cfi", "fraction", "textAnchor", "pdfView", "completed", "restart"}
 NOTE_KINDS = {"annotation", "highlight", "bookmark", "book", "region"}
 
 
@@ -56,6 +57,12 @@ def _position(value):
             or any(key in value and type(value[key]) is not bool for key in ("completed", "restart"))
             or value.get("completed") and value.get("restart")):
         raise HTTPException(422, "阅读进度无效")
+    if "pdfView" in value:
+        view = value["pdfView"]
+        if (not isinstance(view, dict) or set(view) != {"columns","part","ratio"}
+                or not _integer(view["columns"], 3) or not _integer(view["part"], (view["columns"] or 2) - 1)
+                or not _finite(view["ratio"], 1) or value.get("mode") != "original"):
+            raise HTTPException(422, "PDF 阅读位置无效")
     if "textAnchor" in value:
         _anchor(value["textAnchor"])
     return _anchor({k: v for k, v in value.items() if k not in ("completed", "restart")})
@@ -89,19 +96,29 @@ def routes(store, roots=()):
 
     @router.get("/identity")
     def identity():
-        return {"library": library, "protocol": 1, "capabilities": ["note-edits", "book-import", "pdf-text", "book-covers", "wishlist"]}
+        capabilities = ["note-edits", "book-import", "pdf-text", "book-covers", "wishlist", "paged-catalog", "content-window", "discovery", "pdf-view", "notebooks"]
+        reader=current_reader.get()
+        if reader:capabilities.remove("book-import");capabilities.remove("pdf-text")
+        return {"library":library_id(library),"protocol":1,"capabilities":capabilities,
+                "username":reader.name if reader else "admin","role":"reader" if reader else "admin"}
 
     @router.get("/state/{version}")
-    def state(version: str):
+    def state(version: str, include_notes: bool = True):
         with store.db() as d:
             d.execute("BEGIN")
             book = _version(d, version)
-            notes = [unpack(row) for row in d.execute("SELECT * FROM notes WHERE version_id=? OR (book_id=? AND version_id IS NULL) ORDER BY updated DESC", (version, book["book_id"]))]
-            return {"library": library, "status": book["status"], "progress": _progress(d, version), "notes": notes}
+            notes = [] if not include_notes else [unpack(row) for row in d.execute("SELECT * FROM notes WHERE version_id=? OR (book_id=? AND version_id IS NULL) ORDER BY updated DESC", (version, book["book_id"]))]
+            result = {"library": library_id(library), "status": book["status"], "progress": _progress(d, version), "notes": notes}
+            if include_notes:
+                from .preferences import validated_preferences
+                saved = unpack(d.execute("SELECT value FROM preferences WHERE key=?", ("reader:" + book["book_id"],)).fetchone())
+                if saved:
+                    result["bookPreferences"] = validated_preferences(saved["value"], strict=False)
+            return result
 
     @router.post("/sync")
     def sync(op: Operation):
-        if op.library != library:
+        if op.library != library_id(library):
             raise HTTPException(409, "此设备绑定的书库与当前 NAS 不同")
         try:
             payload = json.dumps(op.model_dump(), sort_keys=True, ensure_ascii=False, allow_nan=False).encode()
@@ -128,6 +145,8 @@ def routes(store, roots=()):
                 d.execute("INSERT OR REPLACE INTO progress VALUES(?,?,?)", (op.version, position, timestamp))
                 status = ("finished" if value.get("completed") is True else "reading"
                           if value.get("restart") is True or book["status"] == "to_read" else book["status"])
+                if status=="finished" and book["status"]!="finished":
+                    record_completion(d,book["book_id"])
                 d.execute("UPDATE books SET status=? WHERE id=?", (status, book["book_id"]))
                 result = {"outcome": "applied", "progress": _progress(d, op.version), "status": status}
             else:

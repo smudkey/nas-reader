@@ -7,7 +7,7 @@
       "protocol": "http",
       "port": "${wizard_port}",
       "url": "/",
-      "allUsers": false,
+      "allUsers": true,
       "control": {
         "accessPerm": "readonly"
       }

@@ -7,7 +7,7 @@ export function observeReaderInsets(root:HTMLElement,shown:boolean,Observer:type
   const height=(element:HTMLElement|null)=>Math.ceil(element?.getBoundingClientRect().height||0);
   const headerHeight=height(header);
   root.style.setProperty('--reader-header-height',headerHeight+'px');
-  root.style.setProperty('--reader-top-space',(shown?headerHeight+height(scale):0)+'px');
+  root.style.setProperty('--reader-top-space',(shown?headerHeight+(scale?.parentElement&&scale.parentElement!==root?0:height(scale)):0)+'px');
   root.style.setProperty('--reader-bottom-space',(shown?height(footer):0)+'px');
  };
  measure();

@@ -1,7 +1,8 @@
+import {matchesCatalog} from '@reader/catalogFacets.ts';
 import {useEffect,useState} from 'react';
 import {FilePlus2,HardDrive,LibraryBig} from 'lucide-react';
 import {Dialog} from '@reader/components.tsx';
-import {catalog} from './offline-client.mjs';
+import {catalogIndex} from './offline-client.mjs';
 
 export function NewShelf({onSave,onClose}){
  const [busy,setBusy]=useState(false),[error,setError]=useState('');
@@ -29,7 +30,7 @@ function localShelfOptions(books,source,shelf){
   if(target?.origin&&target.origin!==source.origin||target?.library&&target.library!==source.library)return false;
   const remoteId=entry.state?.syncTarget?.book??(entry.local?undefined:entry.book.id);
   return !remoteId||!shelf.books.includes(remoteId);
- }).map(entry=>({id:entry.key,title:entry.book.title,author:entry.book.author}));
+ }).map(entry=>({id:entry.key,title:entry.book.title,author:entry.book.author,versions:entry.book.versions}));
 }
 
 export function AddShelfBooks({source,shelf,books,online,onSave,onFiles,onClose}){
@@ -38,21 +39,21 @@ export function AddShelfBooks({source,shelf,books,online,onSave,onFiles,onClose}
  useEffect(()=>{
   if(!online||mode!=='nas')return;
   let live=true;
-  void catalog().then(result=>{
+  void catalogIndex().then(result=>{
    if(result.library!==source.library||result.origin!==source.origin)throw new Error('书库连接已切换，请重新打开书单。');
    if(live)setServer(result.books.filter(book=>!shelf.books.includes(book.id)));
   }).catch(error=>{if(live)setError(error.message||'暂时无法打开 NAS 书库。');});
   return()=>{live=false;};
  },[mode,online,source,shelf]);
  const switchTo=value=>{setSelected([]);setQuery('');setLimit(30);setError('');setMode(value);};
- const options=mode==='nas'?server:localShelfOptions(books,source,shelf);
- const matches=options?.filter(book=>(book.title+' '+(book.author??'')).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+ const options=mode==='nas'?server:localShelfOptions(onFiles?books:books.filter(b=>!b.local||b.state.syncTarget),source,shelf);
+ const matches=options?.filter(book=>matchesCatalog(book,query,null));
  return <Dialog title="添加图书" className="offline-info-dialog" onClose={()=>{if(!busy)onClose();}}>
   <p className="offline-add-caption">加入「{shelf.title}」</p>
   <div className="offline-add-sources" role="group" aria-label="图书来源">
    <button type="button" aria-pressed={mode==='nas'} disabled={busy||!online} onClick={()=>switchTo('nas')}><LibraryBig size={16}/>NAS 书库</button>
    <button type="button" aria-pressed={mode==='local'} disabled={busy} onClick={()=>switchTo('local')}><HardDrive size={16}/>本机书库</button>
-   <button type="button" disabled={busy} onClick={onFiles}><FilePlus2 size={16}/>手机文件</button>
+   {onFiles&&<button type="button" disabled={busy} onClick={onFiles}><FilePlus2 size={16}/>手机文件</button>}
   </div>
   <label className="offline-add-search">搜索图书<input type="search" value={query} onChange={event=>{setQuery(event.target.value);setLimit(30);}}/></label>
   {matches?.length?<div className="offline-add-list">{matches.slice(0,limit).map(book=>

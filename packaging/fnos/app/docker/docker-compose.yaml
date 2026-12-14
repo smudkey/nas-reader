@@ -1,6 +1,7 @@
 services:
   app:
     container_name: dk-nas-reader-web
+    network_mode: "${READER_DOCKER_NETWORK:-bridge}"
     image: __NAS_READER_RUNTIME_IMAGE__
     pull_policy: never
     restart: unless-stopped
@@ -36,6 +37,7 @@ services:
         bind: {create_host_path: false}
   worker:
     container_name: dk-nas-reader-worker
+    network_mode: "${READER_DOCKER_NETWORK:-bridge}"
     cpus: "1.0"
     mem_limit: 1536m
     image: __NAS_READER_RUNTIME_IMAGE__

@@ -10,8 +10,8 @@ export function annotationStart(text:string,quote:string,offset?:number){
  return text.indexOf(quote);
 }
 type PassageBlock={section:number;paragraph:number;text:string};
-type PassageNote={kind:string;quote:string;note?:string;important?:boolean;anchor:{section?:number;offset?:number;textOffset?:number;endSection?:number;endOffset?:number;endTextOffset?:number;cfi?:string;rects?:number[][];mode?:string}};
-export type PassageMark={start:number;end:number;important:boolean;remark:string};
+type PassageNote={color?:string;kind:string;quote:string;note?:string;important?:boolean;anchor:{section?:number;offset?:number;textOffset?:number;endSection?:number;endOffset?:number;endTextOffset?:number;cfi?:string;rects?:number[][];mode?:string}};
+export type PassageMark={color?:string;start:number;end:number;important:boolean;remark:string};
 
 export function indexPassageMarks(blocks:readonly PassageBlock[],notes:readonly PassageNote[]){
  const result=new Map<string,PassageMark[]>();
@@ -29,12 +29,12 @@ export function indexPassageMarks(blocks:readonly PassageBlock[],notes:readonly 
   const add=(at:number,left:number,right:number)=>{
    if(right<=left)return;
    const k=key(blocks[at]),spans=result.get(k)??[];
-   spans.push({start:left,end:right,important:!!note.important,remark:note.note||''});
+   spans.push({...(note.color?{color:note.color}:{}),start:left,end:right,important:!!note.important,remark:note.note||''});
    result.set(k,spans);
   };
-  if(to!==undefined&&to>from&&offset(start,blocks[from].text.length)&&offset(end,blocks[to].text.length)
+  if(to!==undefined&&to>=from&&offset(start,blocks[from].text.length)&&offset(end,blocks[to].text.length)
    &&to-from<=10000){
-   let size=blocks[from].text.length-start!+end!;
+   let size=to===from?end!-start!:blocks[from].text.length-start!+end!;
    for(let at=from+1;at<to&&size<=20000;at++)size+=blocks[at].text.length+1;
    if(size>20000)continue;
    for(let at=from;at<=to;at++)add(at,at===from?start!:0,at===to?end!:blocks[at].text.length);

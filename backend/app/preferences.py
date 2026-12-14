@@ -7,10 +7,17 @@ def validated_preferences(value,strict=True):
         return {}
     result={}
     for key,item in value.items():
-        if key in ['tapToTurn','swipeToTurn','pdfCrop']:valid=type(item) is bool
-        elif key=='theme':valid=item in ['light','warm','dark']
+        if key in ['tapToTurn','swipeToTurn','pdfCrop','chapterPage','runningHead']:valid=type(item) is bool
+        elif key=='theme':valid=item in ['light','warm','dark','system']
+        elif key=='chapterInfo':valid=item in ['off','screens','time']
+        elif key=='paperEffect':valid=item in ['flat','soft','book']
+        elif key=='fontWeight':valid=type(item) is int and item in (400,500,600)
+        elif key in ('letterSpacing','paragraphSpacing'):
+            low,high=(0,.15) if key=='letterSpacing' else (.5,2)
+            valid=type(item) in (float,int) and low<=item<=high
         elif key=='font':valid=item in ['serif','sans']
         elif key=='readingColumns':valid=item=='auto' or type(item) is int and item in [1,2]
+        elif key=='epubColors':valid=item in ['publisher','reader']
         elif key=='epubTypography':valid=item in ['publisher','custom']
         elif key=='pdfFit':valid=item in ['page','width']
         elif key=='textWidthMode':valid=item in ['auto','fixed','fill']

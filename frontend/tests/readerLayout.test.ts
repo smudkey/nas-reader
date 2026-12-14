@@ -30,7 +30,7 @@ test('paper width fits the measured stage and fixed widths apply to each leaf',(
 });
 
 test('EPUB preserves authored typography unless readers choose to override it',()=>{
- const [fallback,publisher]=epubStyleSheets({theme:'dark',fontSize:32});
+ const [fallback,publisher]=epubStyleSheets({theme:'dark',epubColors:'publisher',fontSize:32});
  assert.match(fallback,/#fff/);
  assert.doesNotMatch(publisher,/font-size|!important/);
  const [,custom]=epubStyleSheets({theme:'dark',epubTypography:'custom',fontSize:32});

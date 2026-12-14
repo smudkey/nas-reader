@@ -134,7 +134,7 @@ public final class ReaderActivity extends AppCompatActivity {
             }
         });
         String path = requestedPath;
-        if (path == null || !("/#/settings/tasks".equals(path) || path.matches("/#/read/[0-9a-f]{32}/[0-9a-f]{32}(?:\\?restart=1)?"))) path = "/";
+        if (path == null || !("/#/settings/tasks".equals(path) || path.matches("/#/read/[0-9a-f]{32}/[0-9a-f]{32}(?:\\?(?:restart=1|section=[0-9]{1,7}&hit=[0-9]{1,9}\\.[0-9]{1,9}\\.[0-9]{1,3}))?"))) path = "/";
         if (state == null || web.restoreState(state) == null) web.loadUrl(origin + path);
     }
 

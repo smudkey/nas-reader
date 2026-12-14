@@ -1,3 +1,5 @@
+import {epubSource} from './epubSource';
+import {onlineEpub} from './readerParts';
 import {forwardRef,useEffect,useImperativeHandle,useRef,useState} from 'react';
 import {notify,type Note,type Preferences} from './api';
 import {bindReadingTouch,createNavigationQueue,createReadingInput,type ReadingGesture} from './readerNavigation';
@@ -74,7 +76,7 @@ export default forwardRef<EpubHandle,Props>(function EpubPage({versionId,localFi
   if(beforeMount.current){void queue.submit(beforeMount.current);beforeMount.current=null;}
   const timeout=setTimeout(()=>{if(active)setError('原书排版载入超时，请切换到纯文字模式继续阅读。');},20000);
   const url='/vendor/foliate-js-78914ae-r1/view.js';const overlayUrl='/vendor/foliate-js-78914ae-r1/overlayer.js';
-  Promise.all([import(/* @vite-ignore */url),import(/* @vite-ignore */overlayUrl),fetch(localFile||'/api/versions/'+versionId+'/file',{signal:download.signal}).then(response=>{if(!response.ok)throw new Error('EPUB 文件暂不可访问');return response.blob();})]).then(async([,overlay,blob])=>{
+  Promise.all([import(/* @vite-ignore */url),import(/* @vite-ignore */overlayUrl),localFile?epubSource(localFile,true,download.signal):onlineEpub(versionId,download.signal)]).then(async([,overlay,book])=>{
    if(!active)return;
    element=document.createElement('foliate-view');element.style.height='100%';element.style.width='100%';element.style.display='block';element.style.position='relative';view.current=element;host.current?.append(element);
    element.addEventListener('load',(event:any)=>{
@@ -148,7 +150,7 @@ export default forwardRef<EpubHandle,Props>(function EpubPage({versionId,localFi
     callbacks.current.onLocation({index,visibleCfi:cfi,resumeCfi,fraction,toc:tocItem,atEnd:renderer.atEnd===true});
    });
    element.addEventListener('external-link',(event:Event)=>{event.preventDefault();notify('书内外部链接已阻止，可复制链接后自行打开');});
-   setStatus('正在解析 EPUB…');await element.open(new File([blob],'book.epub',{type:'application/epub+zip'}));
+   setStatus('正在解析 EPUB…');await element.open(book);
    if(!active){element.close?.();return;}
    reportLayout(element.isFixedLayout?'fixed':'reflow');
    if(!element.isFixedLayout){
@@ -172,7 +174,7 @@ export default forwardRef<EpubHandle,Props>(function EpubPage({versionId,localFi
   renderer.setAttribute('max-inline-size',(paperWidth===null?(columns===2?740:100000):paperWidth/columns)+'px');
   const frame=requestAnimationFrame(reportSpread);
   return()=>cancelAnimationFrame(frame);
- },[prefs.theme,prefs.epubTypography,prefs.fontSize,prefs.font,prefs.lineHeight,prefs.margin,ready,paperWidth,columns]);
+ },[prefs.theme,prefs.epubColors,prefs.epubTypography,prefs.fontSize,prefs.font,prefs.lineHeight,prefs.fontWeight,prefs.letterSpacing,prefs.paragraphSpacing,prefs.margin,ready,paperWidth,columns]);
  useEffect(()=>{
   const element=view.current;if(!ready||!element)return;
   const next=new Set(notes.flatMap(note=>note.anchor.cfi&&['highlight','annotation'].includes(note.kind)?[note.anchor.cfi]:[]));

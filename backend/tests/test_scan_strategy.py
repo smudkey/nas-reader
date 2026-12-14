@@ -104,3 +104,50 @@ def test_duplicate_upload_reuses_original_storage_without_leaving_a_copy(client)
     assert duplicate['id']==original['id']
     folder=client.app.state.store.root/'uploads'
     assert [file.read_bytes() for file in folder.iterdir()]==[b'Only one stored copy']
+
+
+def test_new_root_during_all_directory_scan_gets_its_own_job(client):
+    root, original = register(client)
+    current = submit(client)
+    client.app.state.store.run("UPDATE jobs SET status='running' WHERE id=?", (current['id'],))
+    assert submit(client, original)['id'] == current['id']
+    later = root / 'new'
+    later.mkdir()
+    saved = client.post('/api/directories', json={'path': str(later)}).raise_for_status().json()
+    task = submit(client, saved['id'])
+    assert not task['reused'] and task['id'] != current['id']
+    assert submit(client, saved['id'])['id'] == task['id']
+
+
+def test_scan_progress_uses_entire_scope_from_first_import(client, monkeypatch):
+    from app import ingest
+
+    root, _ = register(client)
+    nested = root / 'nested'
+    nested.mkdir()
+    for i in range(37):
+        folder = root if i < 20 else nested
+        (folder / f'{i}.TXT').write_text(f'Book {i}')
+    (nested / 'ignore.jpg').write_bytes(b'not a book')
+    (root / '.hidden.md').write_text('hidden')
+    # Two configured directories can reach the same files.
+    client.post('/api/directories', json={'path': str(nested)}).raise_for_status()
+    job = submit(client)
+    totals = []
+    original = ingest.import_file
+
+    def observe(*args, **kwargs):
+        active = client.get('/api/jobs/overview').raise_for_status().json()['active']['items']
+        scan = next(item for item in active if item['id'] == job['id'])
+        assert scan['result']['phase'] == 'importing'
+        totals.append(scan['total'])
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(ingest, 'import_file', observe)
+    finished = run(client, job['id'])
+    assert totals == [37] * 37
+    assert finished['progress'] == finished['total'] == 37
+    assert finished['result']['added'] == 37
+    # Unchanged files still count towards work checked on the next scan.
+    repeated = run(client, submit(client)['id'])
+    assert repeated['progress'] == repeated['total'] == repeated['result']['unchanged'] == 37

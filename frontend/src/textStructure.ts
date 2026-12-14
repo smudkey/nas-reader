@@ -1,11 +1,12 @@
+import {enrichMarkdown,type MarkdownData} from './markdownBook.ts';
 import type {TextBlock} from './textWindow';
 
 export type TextKind = 'heading' | 'paragraph' | 'list' | 'quote' | 'code';
 const textAlignments = ['left','right','center','justify','start','end'] as const;
 type BlockAlignment = typeof textAlignments[number];
-type OriginalStyle = {align?:BlockAlignment;firstIndent?:number;insetStart?:number;insetEnd?:number;lineScale?:number;weight?:number;italic?:boolean};
+type OriginalStyle = {figure?:number[];align?:BlockAlignment;firstIndent?:number;insetStart?:number;insetEnd?:number;lineScale?:number;weight?:number;italic?:boolean};
 export type StructureHint = OriginalStyle & {paragraph: number; kind?: TextKind; level?: number; fontScale?: number; group?: string; spaceBefore?: number; spaceAfter?: number; joinPrevious?: boolean; indent?: boolean; marker?: string; separator?: string};
-export type StructuredTextBlock = TextBlock & OriginalStyle & {kind: TextKind; level?: number; fontScale?: number; group: string; spaceBefore?: number; spaceAfter?: number; indent?: boolean; hiddenPrefix?: number; hidden?: boolean; marker?: string; separator?: string};
+export type StructuredTextBlock = TextBlock & OriginalStyle & {markdown?:MarkdownData;kind: TextKind; level?: number; fontScale?: number; group: string; spaceBefore?: number; spaceAfter?: number; indent?: boolean; hiddenPrefix?: number; hidden?: boolean; marker?: string; separator?: string};
 export type TextOutlineItem = {label: string; section: number; paragraph: number; offset: number; level: number; href?: string};
 type NativeOutlineItem = Omit<TextOutlineItem,'paragraph'|'offset'> & {paragraph?: number; offset?: number};
 
@@ -20,7 +21,7 @@ export function mergeTextOutline(inferred: readonly TextOutlineItem[], original?
   return [...native, ...inferred.filter(item => !native.some(n => n.section === item.section && n.paragraph === item.paragraph && n.offset === item.offset))]
     .sort((a,b) => a.section-b.section || a.paragraph-b.paragraph || a.offset-b.offset || a.level-b.level);
 }
-type StructureSection = {n: number; title: string; text: string; structure?: StructureHint[]};
+type StructureSection = {fenceStart?:string;unloaded?:boolean; n: number; title: string; text: string; structure?: StructureHint[]};
 
 const missingText = '这一部分尚无可用文字。可切换原页阅读，或完成文字识别后重新打开。';
 
@@ -84,12 +85,14 @@ export function buildTextStructure(sections: readonly StructureSection[], title:
   const outline: TextOutlineItem[] = [];
   const firstText = sections[0]?.text.split(/\n+/).filter(Boolean)[0]?.trim();
   const firstTitle=format==='md'?firstText?.replace(/^#{1,6}\s+/u,'').replace(/\s+#+\s*$/u,'').trim():firstText;
-  if (format === 'pdf' || firstTitle !== title.trim()) {
+  if (!sections[0]?.unloaded && (format === 'pdf' || firstTitle !== title.trim())) {
     const block: StructuredTextBlock = {section: 0, paragraph: -1, text: title, heading: true, kind: 'heading', level: 1, group: 'book-title', ...defaults('heading', 1), fontScale: 1.6, spaceBefore: 0, spaceAfter: 1.1};
     blocks.push(block);
     appendHeadingOutline(blocks, 0, blocks.length, outline);
   }
+  let fence: {marker: string; length: number; group: string} | undefined;
   for (const section of sections) {
+    if(section.unloaded)continue;
     const sectionOutline: TextOutlineItem[] = [];
     const hints = new Map((section.structure ?? []).map(hint => [hint.paragraph, hint]));
     // This matcher is exactly split(/\n+/).filter(Boolean), with source positions
@@ -99,7 +102,7 @@ export function buildTextStructure(sections: readonly StructureSection[], title:
     let previous: StructuredTextBlock | undefined;
     let previousEnd = 0;
     let previousHint: StructureHint | undefined;
-    let fence: {marker: string; length: number; group: string} | undefined;
+    if(section.fenceStart)fence={marker:section.fenceStart[0],length:section.fenceStart.length,group:'continued:'+section.n};
     const sectionStart = blocks.length;
     for (const match of matches) {
       const text = match[0];
@@ -142,7 +145,7 @@ export function buildTextStructure(sections: readonly StructureSection[], title:
         else if (/^>[\t ]?\S/u.test(trimmed)) kind = 'quote';
       }
       if (paragraph === 0 && section.n === sections[0]?.n && trimmed === title.trim() && format !== 'pdf') {kind = 'heading'; level = 1;}
-      if (hint?.kind) kind = hint.kind;
+      if (hint?.kind&&!codeGroup) kind = hint.kind;
       if (kind === 'heading') level = Math.round(bounded(hint?.level, level ?? 1, 1, 6));
       else level = undefined;
       const style = defaults(kind, level);
@@ -150,6 +153,13 @@ export function buildTextStructure(sections: readonly StructureSection[], title:
       if (kind === 'heading') block.heading = true;
       if (hiddenPrefix !== undefined) block.hiddenPrefix = hiddenPrefix;
       if (hidden) block.hidden = hidden;
+      if(format==='pdf'){
+        const rect=hint?.figure;
+        if(rect?.length===4&&rect.every(value=>Number.isFinite(value)&&value>=0&&value<=1)&&rect[2]>.05&&rect[3]>.05)
+          block.figure=rect;
+        else if(trimmed.length<100&&/^(?:附?[图表]|Figure|Table|Fig\.)\s*[一二三四五六七八九十0-9]+[.﹣\-—：:\s]/iu.test(trimmed))
+          block.figure=[0,0,1,1];
+      }
       if (hint?.marker) block.marker = String(hint.marker).slice(0,16);
       if(hint?.separator!==undefined)block.separator=hint.separator==='\n'?'\n':hint.separator===' '?' ':'';
       if(hint?.align&&textAlignments.includes(hint.align))block.align=hint.align;
@@ -166,7 +176,7 @@ export function buildTextStructure(sections: readonly StructureSection[], title:
       block.indent = hint?.indent ?? (kind === 'paragraph' && /^(?:[\t\u3000][\t \u3000]*| {2,})\S/u.test(text));
       const explicitGroup = hint?.group !== undefined && hint.group.length > 0 && hint.group === previousHint?.group;
       const compatible = previous && previous.kind === kind && (kind !== 'heading' || explicitGroup && previous.level === level) && !!trimmed && !!previous.text.trim() && !blankBefore;
-      if (compatible && previous) {
+      if (compatible && previous && !block.figure&&!previous.figure) {
         const explicitJoin = explicitGroup || kind !== 'heading' && hint?.joinPrevious === true;
         const hardWrap = format === 'pdf' && kind === 'paragraph' && !block.indent &&
           previous.text.trim().length >= (/[\u3400-\u9fff]/u.test(previous.text) ? 12 : 20) &&
@@ -190,6 +200,16 @@ export function buildTextStructure(sections: readonly StructureSection[], title:
       previousHint = hint;
       previousEnd = match.index + text.length;
       paragraph++;
+    }
+    if(format==='md')enrichMarkdown(blocks,sectionStart);
+    if(format==='txt'){
+      for(let i=sectionStart;i<blocks.length;i++){
+        const item=blocks[i];
+        if(item.kind==='paragraph'&&item.text.trim().length>=24&&/[\u3400-\u9fff]/u.test(item.text)&&!hints.has(item.paragraph)){
+          item.indent=true;
+          item.spaceAfter=.42;
+        }
+      }
     }
     if (!paragraph) blocks.push({section: section.n, paragraph: 0, text: missingText, missing: true, kind: 'paragraph', group: `s${section.n}:missing`, ...defaults('paragraph')});
     appendHeadingOutline(blocks, sectionStart, blocks.length, sectionOutline);

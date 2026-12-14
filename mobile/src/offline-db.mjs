@@ -1,11 +1,13 @@
 import {applyPdfPages} from './pdf-text-sync.mjs';
+import {canEraseRecords,canReleaseFile} from './offline-state.mjs';
 
+export const partition=typeof localStorage==='undefined'?'':localStorage.getItem('reader:partition')||'';
 let open;
 const mirrored=new Map();
 export const mirroredPdfPage=(key,page)=>mirrored.get(key)?.has(page)??false;
 function database(){
  return open??=new Promise((resolve,reject)=>{
-  const request=indexedDB.open('nas-reader-offline-v1',4);
+  const request=indexedDB.open('nas-reader-offline-v1'+(partition?':'+partition:''),4);
   request.onupgradeneeded=event=>{
    const db=request.result;
    if(event.oldVersion===0){
@@ -40,7 +42,38 @@ async function transaction(stores,mode,callback){
   try{callback(tx,v=>{value=v;});}catch(error){tx.abort();reject(error);}
  });
 }
+// Read metadata and progress from one snapshot, without opening a transaction per book.
+export const librarySnapshot=()=>transaction(['books','reading'],'readonly',(tx,set)=>{
+ const books=tx.objectStore('books').getAll(),states=tx.objectStore('reading').getAll();
+ states.onsuccess=()=>{
+  const byKey=new Map(states.result.map(row=>[row.key,row]));
+  set(books.result.map(book=>({...book,state:byKey.get(book.key)})));
+ };
+});
 export const allBooks=()=>transaction('books','readonly',(tx,set)=>{const get=tx.objectStore('books').getAll();get.onsuccess=()=>set(get.result);});
+export const getBook=key=>transaction('books','readonly',(tx,set)=>{
+ const get=tx.objectStore('books').get(key);get.onsuccess=()=>set(get.result);
+});
+const chunkPrefix=key=>'pending:'+key+':';
+export const contentCache=key=>({
+ read:start=>transaction('contents','readonly',(tx,set)=>{
+  const row=tx.objectStore('contents').get(chunkPrefix(key)+start);
+  row.onsuccess=()=>set(row.result?.chunk);
+ }),
+ write:(start,chunk)=>transaction('contents','readwrite',tx=>{
+  tx.objectStore('contents').put({key:chunkPrefix(key)+start,chunk,expires:Date.now()+86400000});
+ })
+});
+export function pruneContentCache(){
+ return transaction('contents','readwrite',tx=>{
+  const rows=tx.objectStore('contents').openCursor(IDBKeyRange.bound('pending:','pending:\uffff'));
+  rows.onsuccess=()=>{
+   const row=rows.result;if(!row)return;
+   if(row.value.expires<Date.now())row.delete();
+   row.continue();
+  };
+ });
+}
 export function patchBookMetadata(keys,patch,local=false){
  return transaction('books','readwrite',(tx,set)=>{
   const table=tx.objectStore('books');
@@ -77,8 +110,8 @@ export const getTextIndices=key=>transaction('text-index','readonly',(tx,set)=>{
 });
 export function saveTextIndex(key,signature,pages){
  if(pages.length>16000)return Promise.resolve();
- return transaction(['books','text-index'],'readwrite',tx=>{
-  const book=tx.objectStore('books').getKey(key),table=tx.objectStore('text-index');
+ return transaction(['contents','text-index'],'readwrite',tx=>{
+  const book=tx.objectStore('contents').getKey(key),table=tx.objectStore('text-index');
   book.onsuccess=()=>{
    if(!book.result)return;
    const read=table.get(key);
@@ -138,27 +171,55 @@ export function updateState(key,change){
     const updated=change(get.result);
     if(updated!==get.result)table.put(updated);
     set(updated);
-   }catch(error){tx.abort();}
+   }catch(error){set(error);tx.abort();}
   };
  });
 }
 export function saveDownload(book,reading){
- return transaction(['books','reading','contents'],'readwrite',tx=>{
+ return transaction(['books','reading','contents'],'readwrite',(tx,set)=>{
   const {content,original,...meta}=book;
-  tx.objectStore('books').add(meta);
-  tx.objectStore('contents').add({key:book.key,content,...(original?{original}:{})});
-  tx.objectStore('reading').add({...reading,key:book.key});
+  const books=tx.objectStore('books'),records=tx.objectStore('reading');
+  const prior=books.get(book.key);
+  prior.onsuccess=()=>{
+   const old=prior.result;
+   if(old){
+    // Reattach the bytes to the original identity. Never replace its reading
+    // state with a snapshot fetched before a pending edit or conflict.
+    if(!old.released){set(new Error('这个版本已有本机副本。'));tx.abort();return;}
+    const digest=old.hash??old.version.hash;
+    const incoming=book.hash??content.version.hash??book.version.hash;
+    if(digest&&incoming&&digest!==incoming){set(new Error('文件内容已变化，未覆盖原阅读记录。'));tx.abort();return;}
+    const {released,...kept}=old;
+    books.put({...kept,file:book.file,textBytes:meta.textBytes,bytes:meta.bytes??kept.bytes});
+   }else{
+    books.add({...meta,addedAt:new Date().toISOString()});
+    records.add({...reading,key:book.key});
+   }
+   const parts=tx.objectStore('contents'),prefix=chunkPrefix(book.key);
+   parts.delete(IDBKeyRange.bound(prefix,prefix+'\uffff'));
+   parts.add({key:book.key,content,...(original?{original}:{})});
+  };
  }).then(()=>{mirrored.delete(book.key);});
 }
-export function discardDownload(key,hasChanges){
+export function discardDownload(entry,erase=false){
+ const {key}=entry;
  return transaction(['books','reading','contents','local','text-index'],'readwrite',(tx,set)=>{
-  const reading=tx.objectStore('reading'),get=reading.get(key);
+  const books=tx.objectStore('books'),reading=tx.objectStore('reading'),book=books.get(key),get=reading.get(key);
   get.onsuccess=()=>{
-   if(hasChanges(get.result)){set(false);return;}
-   reading.delete(key);
-   tx.objectStore('books').delete(key);
+   // Recheck inside the same transaction: a sync or note edit may have
+   // finished while the confirmation dialog was open.
+   const current=book.result,state=get.result;
+   if(!current||!state||current.released!==entry.released||current.file?.key!==entry.file?.key||
+      !(erase?canEraseRecords(state):canReleaseFile(current,state))){set(false);return;}
    tx.objectStore('contents').delete(key);
    tx.objectStore('text-index').delete(key);
+   if(!erase){
+    const {file,...meta}=current;
+    books.put({...meta,released:true});
+    set(true);return;
+   }
+   reading.delete(key);
+   books.delete(key);
    const data=tx.objectStore('local'),shelves=data.get('shelves');
    shelves.onsuccess=()=>{if(shelves.result)data.put({key:'shelves',value:shelves.result.value.map(shelf=>({...shelf,books:shelf.books.filter(book=>book!==key)}))});};
    data.delete('reading:'+key);

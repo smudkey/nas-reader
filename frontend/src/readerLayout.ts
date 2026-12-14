@@ -4,13 +4,13 @@ export type ReaderColumns='auto'|1|2;
 export type EpubLayout='reflow'|'vertical'|'fixed';
 export type EpubTypography='publisher'|'custom';
 
-export function adaptiveColumns({width,layout='reflow',preference='auto',fontSize=20,margin=36,fixedLeafWidth}:{
- width:number;layout?:EpubLayout;preference?:ReaderColumns;fontSize?:number;margin?:number;fixedLeafWidth?:number;
+export function adaptiveColumns({width,layout='reflow',preference='auto',fontSize=20,margin=36,compact=false,fixedLeafWidth}:{
+ width:number;layout?:EpubLayout;preference?:ReaderColumns;fontSize?:number;margin?:number;compact?:boolean;fixedLeafWidth?:number;
 }):1|2{
  if(layout!=='reflow'||preference===1)return 1;
  const manual=preference===2;
- const minLeaf=(manual?16:22)*fontSize+2*margin;
- return width>=Math.max(manual?880:1200,2*minLeaf+64)
+ const minLeaf=(manual?16:compact?20:22)*fontSize+2*margin;
+ return width>=Math.max(manual?880:compact?920:1200,2*minLeaf+64)
   &&(fixedLeafWidth===undefined||fixedLeafWidth>=minLeaf)?2:1;
 }
 

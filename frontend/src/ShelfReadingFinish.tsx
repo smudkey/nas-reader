@@ -14,7 +14,7 @@ export default function ShelfReadingFinish({book,shelf,leave,finished,onMarked,s
   catch(error){setError((error as Error).message);}
   finally{setPending(false);}
  };
- return <><IconButton label={shelf?'阅读完成与下一本':'阅读完成'} onClick={()=>setOpen(true)} active={finished}><BookCheck size={19}/></IconButton>{open&&<Dialog className="shelf-finish-dialog" title={finished?'本书已读':'完成本书'} onClose={close}>
+ return <><IconButton label={shelf?'阅读完成与下一本':'阅读完成'} onClick={()=>setOpen(true)} active={finished}><BookCheck size={19}/><span className="tool-caption">{finished?"已读":"读完"}</span></IconButton>{open&&<Dialog className="shelf-finish-dialog" title={finished?'本书已读':'完成本书'} onClose={close}>
   <p>《{book.title}》</p>
   {!finished?<><p className="muted">{shelf?`标为已读后，会显示「${shelf.name}」中排在本书之后、尚未读完的下一本。`:'已读状态会显示在书库与书单中，阅读位置仍会保留。'}</p><div className="row wrap"><button type="button" onClick={close} disabled={pending}>继续读本书</button><button type="button" className="primary" disabled={pending} onClick={()=>void mark()}>{pending?'正在保存…':'标为已读'}</button></div></>:<>
    {shelf?.next?<><p className="muted">「{shelf.name}」下一本 · 第 {shelf.next.position} 本</p><p className="shelf-next-title">《{shelf.next.title}》</p></>:shelf?<p className="muted">「{shelf.name}」中排在本书之后的图书已读完，或暂无下一本。</p>:null}

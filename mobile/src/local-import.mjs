@@ -1,6 +1,7 @@
+import {markdownParts} from './markdown-parts.mjs';
 import {sha256} from '@noble/hashes/sha256';
 import {bytesToHex} from '@noble/hashes/utils';
-import {getState,saveDownload} from './offline-db.mjs';
+import {getBook,saveDownload} from './offline-db.mjs';
 import {newReadingState} from './offline-state.mjs';
 import {editionKey} from '@reader/wishPolicy.ts';
 
@@ -72,6 +73,10 @@ async function extract(file,fmt,progress){
  let text;
  try{text=new TextDecoder('utf-8',{fatal:true}).decode(bytes);}catch{text=new TextDecoder('gb18030').decode(bytes);}
  const sections=[];
+ if(fmt==='md'||fmt==='markdown'){
+  for(const part of markdownParts(text))if(part.trim())sections.push({n:sections.length,title:heading(part,'正文'),text:part});
+  return {sections};
+ }
  for(const part of text.split(/(?=^(?:第[一二三四五六七八九十百\d]+[章节部]|#{1,3} ))/m)){
   if(!part.trim())continue;
   for(let i=0;i<part.length;i+=24000){
@@ -87,7 +92,8 @@ export async function importLocal(file,origin='',progress=()=>{}){
  if(!formats.has(format)||!file.size||file.size>300*1024*1024)throw new Error('请选择不超过 300 MB 的 PDF、EPUB、TXT 或 Markdown 文件。');
  progress('正在校验原件…');
  const hash=await digest(file),key='phone|'+hash;
- if(await getState(key))return {key,existing:true};
+ const old=await getBook(key);
+ if(old&&!old.released)return {key,existing:true};
  progress('正在整理正文…');
  const {sections,title,author,isbn}=await extract(file,format,progress);
  if(!sections?.length)throw new Error('没有找到可读的正文或页面。');

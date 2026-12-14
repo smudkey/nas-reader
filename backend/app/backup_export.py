@@ -104,36 +104,40 @@ class _Attachment(StreamingResponse):
             self.file.close()
 
 
+def write_snapshot(db, file, created, progress=None):
+    encode = json.JSONEncoder(ensure_ascii=False, separators=(',', ':'), allow_nan=False).encode
+    processed = 0
+    if progress:
+        total = sum(db.execute('SELECT COUNT(*) FROM ' + table).fetchone()[0] for table in (*TABLES, 'manual_covers'))
+        total += db.execute('SELECT COUNT(*) FROM automatic_covers WHERE revision IS NOT NULL AND jpeg IS NOT NULL').fetchone()[0]
+        step = max(1, total // 80)
+    file.write(b'{"schema":1,"created":' + encode(created).encode() + b',"tables":{')
+    for index, (name, rows) in enumerate(_tables(db)):
+        if index:
+            file.write(b',')
+        file.write(encode(name).encode() + b':[')
+        for row_index, row in enumerate(rows):
+            if row_index:
+                file.write(b',')
+            file.write(encode(row).encode())
+            processed += 1
+            if progress and processed % step == 0:
+                progress.set('preparing', min(79, 80 * processed // max(1, total)))
+        file.write(b']')
+    file.write(b'}}')
+
+
 def download(store, progress=None):
     # Larger snapshots spill to a private, automatically removed file in the
     # persistent data directory. Finish the snapshot before network transfer so
     # a slow client cannot hold the read transaction open.
     file = None
-    encode = json.JSONEncoder(ensure_ascii=False, separators=(',', ':'), allow_nan=False).encode
     created = now()
     try:
         file = tempfile.SpooledTemporaryFile(max_size=1024 * 1024, mode='w+b', dir=store.root)
         with store.db() as db:
             db.execute('BEGIN')
-            processed = 0
-            if progress:
-                total = sum(db.execute('SELECT COUNT(*) FROM ' + table).fetchone()[0] for table in (*TABLES, 'manual_covers'))
-                total += db.execute('SELECT COUNT(*) FROM automatic_covers WHERE revision IS NOT NULL AND jpeg IS NOT NULL').fetchone()[0]
-                step = max(1, total // 80)
-            file.write(b'{"schema":1,"created":' + encode(created).encode() + b',"tables":{')
-            for index, (name, rows) in enumerate(_tables(db)):
-                if index:
-                    file.write(b',')
-                file.write(encode(name).encode() + b':[')
-                for row_index, row in enumerate(rows):
-                    if row_index:
-                        file.write(b',')
-                    file.write(encode(row).encode())
-                    processed += 1
-                    if progress and processed % step == 0:
-                        progress.set('preparing', min(79, 80 * processed // max(1, total)))
-                file.write(b']')
-            file.write(b'}}')
+            write_snapshot(db,file,created,progress)
         response = _Attachment(file, created, progress)
         if progress:
             progress.set('sending', 80)

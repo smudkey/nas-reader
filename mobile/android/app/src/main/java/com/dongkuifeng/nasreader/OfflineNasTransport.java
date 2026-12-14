@@ -19,8 +19,8 @@ import org.json.JSONTokener;
 
 final class OfflineNasTransport {
     private static final String ID = "[0-9a-f]{32}";
-    private static final Pattern GET = Pattern.compile("/api/(?:about|books|shelves|preferences|mobile/identity|mobile/wishlist|mobile/state/" + ID
-        + "|mobile/cover/" + ID + "|versions/" + ID + "/content\\?structure=true)");
+    private static final Pattern GET = Pattern.compile("/api/(?:about|books|statistics\\?(?:lifetime=true|start=[0-9]{4}-[0-9]{2}-[0-9]{2}&end=[0-9]{4}-[0-9]{2}-[0-9]{2})|catalog/summary|catalog/page\\?index=true|catalog/page\\?page=[0-9]+&size=[0-9]+(?:&scope=reading)?|shelves|preferences|mobile/identity|mobile/wishlist|mobile/state/" + ID
+        + "|mobile/cover/" + ID + "|versions/" + ID + "/content\\?structure=true(?:&start=[0-9]+&limit=[0-9]+)?)");
     private static final Pattern BOOK_COVER = Pattern.compile("/api/mobile/cover/" + ID);
     private static final Pattern SHELF_ORDER = Pattern.compile("/api/shelves/" + ID + "/books/order");
     private static final Pattern BOOK_METADATA = Pattern.compile("/api/books/" + ID);
@@ -46,10 +46,10 @@ final class OfflineNasTransport {
         return stored == null || stored.isEmpty() ? null : NasOrigin.parse(stored, stored.startsWith("http://"));
     }
 
-    String login(String password) throws Exception {
+    String login(String username, String password) throws Exception {
         HttpURLConnection conn = connection("/api/auth/login");
         try {
-            byte[] data = new JSONObject().put("password", password).toString().getBytes(StandardCharsets.UTF_8);
+            byte[] data = new JSONObject().put("username", username).put("password", password).toString().getBytes(StandardCharsets.UTF_8);
             conn.setRequestMethod("POST");
             conn.setRequestProperty("Accept", "application/json");
             conn.setRequestProperty("Content-Type", "application/json");
@@ -81,7 +81,7 @@ final class OfflineNasTransport {
         boolean reorder = path != null && SHELF_ORDER.matcher(path).matches() && body != null;
         boolean editBook = path != null && BOOK_METADATA.matcher(path).matches() && body != null;
         boolean cover = path != null && BOOK_COVER.matcher(path).matches();
-        boolean sync = (cover || "/api/mobile/wishlist".equals(path) || "/api/mobile/sync".equals(path) || "/api/mobile/import".equals(path) || "/api/mobile/pdf-text".equals(path) ||
+        boolean sync = (cover || "/api/catalog/notes".equals(path) || "/api/search/text".equals(path) || "/api/smart-shelves".equals(path) || "/api/catalog/pick".equals(path) || "/api/mobile/wishlist".equals(path) || "/api/mobile/sync".equals(path) || "/api/mobile/import".equals(path) || "/api/mobile/pdf-text".equals(path) ||
             "/api/shelves".equals(path) || path != null && SHELF_MEMBERSHIP.matcher(path).matches()) && body != null;
         if (!sync && !reorder && !editBook && (path == null || !GET.matcher(path).matches() || body != null))
             throw new OfflineError("不支持此书库操作。", 400);

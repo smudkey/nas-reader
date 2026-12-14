@@ -46,7 +46,7 @@ async function prepare(){
  if(running||foreground||document.hidden)return;
  running=true;
  try{
-  const {buildTextStructure}=await import('@reader/textStructure');
+  const {analyseText}=await import('@reader/readerAnalysis');
   const {measureTextWindow}=await import('@reader/textPageLayout');
   for(const entry of [...entries].sort((a,b)=>Number(b.state?.status==='reading')-Number(a.state?.status==='reading'))){
    if(foreground||document.hidden)return;
@@ -68,7 +68,8 @@ async function prepare(){
      report(entry.key,100,'ready');settled.add(entry.key);continue;
     }
     report(entry.key,0);
-    const {blocks}=buildTextStructure(content.sections,entry.book.title,entry.version.format),offsets=[0];
+    const {blocks}=await analyseText({sections:content.sections,title:entry.book.title,format:entry.version.format}),offsets=[0];
+    if(cancelled())return;
     for(const block of blocks)offsets.push(offsets.at(-1)+block.text.length+1);
     host=document.createElement('div');host.className='reader-refined text-pagination-measure-host';
     host.setAttribute('aria-hidden','true');

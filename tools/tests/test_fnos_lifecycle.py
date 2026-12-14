@@ -13,6 +13,10 @@ from pathlib import Path
 s=Path(os.environ['FAKE_STATE']);a=sys.argv[1:]
 with (s/'calls').open('a') as f:f.write(json.dumps(a)+'\n')
 if a[0]=='info':sys.exit(1 if os.environ.get('FAKE_DOCKER_DOWN')=='1' else 0)
+if a[:2]==['network','ls']:
+ if os.environ.get('FAKE_NETWORK_LOOKUP_FAIL')=='1':sys.exit(1)
+ print(os.environ.get('FAKE_NETWORKS','bridge\nhost\nnone'))
+ sys.exit(0)
 if a[:2]==['image','inspect']:
  expected=os.environ.get('FAKE_EXPECT_IMAGE')
  if expected and a[-1]!=expected:
@@ -50,6 +54,8 @@ if a[0]=='logs':
 if a[0]=='compose':
  if 'build' in a or 'pull' in a:print('pull access denied: unpublished local image',file=sys.stderr);sys.exit(9)
  if 'up' in a:
+  if 'FAKE_EXPECT_NETWORK' in os.environ:
+   assert os.environ.get('READER_DOCKER_NETWORK')==os.environ['FAKE_EXPECT_NETWORK']
   expected=os.environ.get('FAKE_EXPECT_IMAGE')
   if expected:
    config=Path(a[a.index('-f')+1]).read_text()
@@ -122,6 +128,30 @@ class NativeInstallTests(unittest.TestCase):
         start=next(i for i,a in enumerate(calls) if a[0]=='compose' and 'up' in a)
         self.assertLess(load,start)
         self.assertFalse(any('pull' in a or 'build' in a for a in calls))
+    def test_service_lifecycle_reuses_fnos_existing_network_without_creating_or_removing_it(self):
+        self.env.update(FAKE_NETWORKS='bridge\ntrim-default\nhost\nnone',
+                        FAKE_EXPECT_NETWORK='trim-default',READER_DOCKER_NETWORK='untrusted-override')
+        self.install();self.ok('main','start');self.ok('config_init');self.ok('config_callback')
+        self.ok('main','stop');self.ok('uninstall_init')
+        network_calls=[c for c in self.calls() if c[0]=='network']
+        self.assertTrue(network_calls)
+        self.assertTrue(all(c[1]=='ls' for c in network_calls))
+        log=(Path(self.env['READER_SYSTEM_LOG_DIR'])/'lifecycle.log').read_text()
+        self.assertIn('Docker service network: trim-default (existing)',log)
+    def test_falls_back_to_builtin_bridge_with_no_exact_system_network(self):
+        self.env.update(FAKE_NETWORKS='trim-default-other\nbridge\nhost\nnone',FAKE_EXPECT_NETWORK='bridge')
+        self.install();self.ok('main','start')
+        log=(Path(self.env['READER_SYSTEM_LOG_DIR'])/'lifecycle.log').read_text()
+        self.assertIn('Docker service network: bridge (existing)',log)
+    def test_does_not_start_compose_if_network_inspection_fails_or_both_networks_are_missing(self):
+        self.install()
+        for fail,names in [('1','bridge'),('0','host\nnone')]:
+            with self.subTest(fail=fail,names=names):
+                self.env.update(FAKE_NETWORK_LOOKUP_FAIL=fail,FAKE_NETWORKS=names)
+                result=self.run_script('main','start')
+                self.assertNotEqual(result.returncode,0)
+                self.assertIn('Docker 网络',Path(self.env['TRIM_TEMP_LOGFILE']).read_text())
+        self.assertFalse(any(c[0]=='compose' and 'up' in c for c in self.calls()))
     def test_missing_docker_fails_before_install_with_clear_message(self):
         self.env['FAKE_DOCKER_DOWN']='1'
         r=self.run_script('install_init');self.assertNotEqual(r.returncode,0)

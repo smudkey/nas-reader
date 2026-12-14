@@ -124,6 +124,8 @@ public final class NasReaderPlugin extends Plugin {
             return;
         }
         String query = Boolean.TRUE.equals(call.getBoolean("restart", false)) ? "?restart=1" : "";
+        String passage = call.getString("passage", "");
+        if (passage.matches("note=[a-zA-Z0-9_-]{1,80}") || passage.matches("section=[0-9]{1,7}&hit=[0-9]{1,9}\\.[0-9]{1,9}\\.[0-9]{1,3}")) query = "?" + passage;
         openReader(call, origin, origin.startsWith("http://"), "/#/read/" + book + "/" + version + query);
     }
 
@@ -132,6 +134,7 @@ public final class NasReaderPlugin extends Plugin {
         try {
             origin = NasOrigin.parse(call.getString("origin"), Boolean.TRUE.equals(call.getBoolean("allowHttp", false)));
         } catch (IllegalArgumentException e) { call.reject(e.getMessage()); return; }
+        String username = call.getString("username", "admin");
         String password = call.getString("password", "");
         if (password.length() > 4096) { call.reject("密码过长。", "400"); return; }
         if (!busy.compareAndSet(false, true)) { call.reject("正在连接书库。"); return; }
@@ -144,7 +147,7 @@ public final class NasReaderPlugin extends Plugin {
                     return;
                 }
                 if (probe(origin)) throw new OfflineNasTransport.OfflineError("请先在 NAS 网页端完成首次设置。", 409);
-                String cookie = transport.login(password);
+                String cookie = transport.login(username, password);
                 getActivity().runOnUiThread(() -> CookieManager.getInstance().setCookie(origin + "/", cookie, applied -> {
                     if (!Boolean.TRUE.equals(applied)) {
                         busy.set(false); call.reject("无法保存登录会话，请检查 NAS 地址和 HTTPS 设置。", "502"); return;

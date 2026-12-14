@@ -79,7 +79,9 @@ def _row(record):
 
 
 def list_wishes(store):
+    from .accounts import current_reader
     with store.db() as db:
+        if current_reader.get():reconcile_wishlist(db)
         items = [_row(x) for x in db.execute(_VIEW + " ORDER BY w.fulfilled_at IS NOT NULL,w.fulfilled_at DESC,w.created DESC")]
     return {"wishes": items}
 
@@ -157,11 +159,11 @@ def add_wishlist_routes(router: APIRouter, store, library=None):
         def remove_wish(wid: str): return delete_wish(store, wid)
     else:
         @router.get("/wishlist")
-        def mobile_wishes(): return {"library": library, **list_wishes(store)}
+        def mobile_wishes(): return {"library": library_id(library), **list_wishes(store)}
 
         @router.post("/wishlist")
         def change_mobile_wish(body: dict):
-            if body.get("library") != library:
+            if body.get("library") != library_id(library):
                 raise HTTPException(409, "手机连接的书库已切换，请重新打开。")
             action, wid, fields = body.get("action"), body.get("id"), body.get("data")
             if action == "add" and isinstance(fields, dict):
@@ -175,4 +177,4 @@ def add_wishlist_routes(router: APIRouter, store, library=None):
                     raise HTTPException(400, "心愿单操作不正确。")
             else:
                 raise HTTPException(400, "心愿单操作不正确。")
-            return {"library": library, **list_wishes(store)}
+            return {"library": library_id(library), **list_wishes(store)}

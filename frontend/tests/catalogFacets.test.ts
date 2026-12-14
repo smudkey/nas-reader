@@ -74,3 +74,9 @@ test('saved author filters with original country labels and names still match',(
  assert.deepEqual(facetFromParams(new URLSearchParams({facet:'author',value:'陈明（笔名：陈一，陈二）著'})),{kind:'author',value:'陈明'});
  assert.equal(matchesCatalog(annotated,'',{kind:'author',value:'陈明'}),true);
 });
+
+test('mobile and offline search includes file formats and original filenames',()=>{
+ const book={title:'改名后的书',versions:[{format:'markdown',filename:'理财备忘.MARKDOWN'},{format:'txt',filename:'阅读.TXT'}]};
+ for(const q of ['MD','markdown','.md','*.Markdown','txt','.TXT','阅读.txt','理财备忘'])assert.ok(matchesCatalog(book,q,null),q);
+ assert.equal(matchesCatalog(book,'epub',null),false);
+});

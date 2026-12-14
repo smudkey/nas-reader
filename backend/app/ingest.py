@@ -12,21 +12,27 @@ from .wishlist import reconcile_wishlist
 def enqueue(store, kind, directory_id=None, strategy='incremental'):
     with store.db() as db:
         db.execute('BEGIN IMMEDIATE')
-        # A queued or running scan of every directory also covers a targeted
-        # request. A concurrent click never creates an identical task.
-        active = db.execute("""SELECT j.id FROM jobs j LEFT JOIN scan_options s ON s.job_id=j.id
-            WHERE j.type=? AND j.status IN ('queued','running') AND j.cancel=0
-              AND (j.version_id IS ? OR j.version_id IS NULL AND ? IS NOT NULL)
-              AND (?='incremental' OR s.strategy='full')
-            ORDER BY j.created,j.rowid LIMIT 1""", (kind, directory_id, directory_id, strategy)).fetchone()
-        if active:
-            return {'id': active['id'], 'reused': True}
-        jid, stamp = uid(), now()
-        db.execute("""INSERT INTO jobs(id,type,version_id,created,updated)
-            VALUES(?,?,?,?,?)""", (jid, kind, directory_id, stamp, stamp))
-        if kind=='scan':
-            db.execute('INSERT INTO scan_options VALUES(?,?)', (jid,strategy))
-        return {'id': jid, 'reused': False}
+        return enqueue_in(db, kind, directory_id, strategy)
+
+
+def enqueue_in(db, kind, directory_id=None, strategy='incremental'):
+    # A running all-directory job may already have read its directory list.
+    # Do not reuse it for a root registered after it started.
+    active = db.execute("""SELECT j.id FROM jobs j LEFT JOIN scan_options s ON s.job_id=j.id
+        WHERE j.type=? AND j.status IN ('queued','running') AND j.cancel=0
+          AND (j.version_id IS ? OR j.version_id IS NULL AND EXISTS (
+              SELECT 1 FROM directories d WHERE d.id=? AND (j.status='queued' OR d.created<=j.created)
+          ))
+          AND (?='incremental' OR s.strategy='full')
+        ORDER BY j.created,j.rowid LIMIT 1""", (kind, directory_id, directory_id, strategy)).fetchone()
+    if active:
+        return {'id': active['id'], 'reused': True}
+    jid, stamp = uid(), now()
+    db.execute("""INSERT INTO jobs(id,type,version_id,created,updated)
+        VALUES(?,?,?,?,?)""", (jid, kind, directory_id, stamp, stamp))
+    if kind=='scan':
+        db.execute('INSERT INTO scan_options VALUES(?,?)', (jid,strategy))
+    return {'id': jid, 'reused': False}
 
 
 class Report:
@@ -58,56 +64,14 @@ def run_scan(store, roots, job, cancelled):
     strategy = options['strategy'] if options else 'incremental'
     report.result.update(hashed=0,quick_skips=0)
     paths = {}
+    additions = {}
     accessible = 0
     processed = 0
-    directories = store.rows('SELECT * FROM directories' + (' WHERE id=?' if directory else ''),
-                             (directory,) if directory else ())
-    try:
-        if not directories:
-            raise ValueError('没有可扫描的文档目录，请在设置中添加')
-        for entry in directories:
-            if cancelled():
-                return
-            name = entry['name']
-
-            def unavailable(_error=None):
-                report.result['skipped_directories'] += 1
-                report.issue(name, '目录不可访问，请检查挂载和读取权限')
-
-            try:
-                root = Path(entry['path']).resolve()
-                accessible_root = any(root.is_relative_to(r) for r in roots) and root.is_dir()
-            except (OSError, RuntimeError):
-                accessible_root = False
-            if not accessible_root:
-                unavailable()
-                continue
-            visited = False
-            last_report = 0.0
-            for folder, dirs, filenames in os.walk(root, followlinks=False, onerror=unavailable):
-                if cancelled():
-                    return
-                if not visited:
-                    visited = True
-                    accessible += 1
-                dirs[:] = sorted(d for d in dirs if not d.startswith('.')) if entry['recursive'] else []
-                for filename in sorted(filenames):
-                    path = Path(folder, filename)
-                    if not filename.startswith('.') and path.suffix.lower() in SUPPORTED:
-                        try:
-                            source = path.resolve()
-                            if source.is_relative_to(root) and source.suffix.lower() in SUPPORTED and source.is_file():
-                                paths.setdefault(source, None)
-                        except (OSError, RuntimeError):
-                            continue
-                if time.monotonic() - last_report >= .5:
-                    report.save(total=len(paths))
-                    last_report = time.monotonic()
-        if not accessible:
-            raise ValueError('没有可访问的扫描目录，请检查 NAS 挂载与授权')
-        report.save(phase='importing', total=len(paths))
+    def import_discovered():
+        nonlocal processed
+        from .worker import process_one
         last_report = 0.0
-        for index, path in enumerate(paths, 1):
+        for path, owner in paths.items():
             if cancelled():
                 return
             try:
@@ -130,6 +94,8 @@ def run_scan(store, roots, job, cancelled):
                             SELECT id,path,? FROM versions WHERE id=? AND path=? AND available=1 AND error=''""",
                                   (key,vid,str(path)))
                 report.result[outcome] += 1
+                if outcome == 'added':
+                    additions[owner] += 1
                 if outcome == 'failed':
                     report.issue(path.name, '已记录文件，但无法解析正文，请检查原文件')
             except SourceChangedError:
@@ -138,10 +104,77 @@ def run_scan(store, roots, job, cancelled):
             except (OSError, ValueError):
                 report.result['failed'] += 1
                 report.issue(path.name, '读取或导入失败，请检查原文件和权限')
-            processed=index
+            processed+=1
             if time.monotonic()-last_report>=.25:
                 report.save(progress=processed)
                 last_report=time.monotonic()
+            # Yield to in-progress reading without changing the scan denominator.
+            if processed % 16 == 0 and not cancelled():
+                process_one(store, roots, only_reading=True)
+        if processed % 16 and not cancelled():
+            process_one(store, roots, only_reading=True)
+
+    directories = store.rows('SELECT * FROM directories' + (' WHERE id=?' if directory else ''),
+                             (directory,) if directory else ())
+    try:
+        if not directories:
+            raise ValueError('没有可扫描的文档目录，请在设置中添加')
+        # Discover once, deduplicating overlapping directories by resolved path.
+        # Until discovery ends, only a lower bound is known, not a total.
+        last_report = time.monotonic()
+        for entry in directories:
+            if cancelled():
+                return
+            name = entry['name']
+
+            def unavailable(_error=None):
+                report.result['skipped_directories'] += 1
+                report.issue(name, '目录不可访问，请检查挂载和读取权限')
+
+            try:
+                root = Path(entry['path']).resolve()
+                accessible_root = any(root.is_relative_to(r) for r in roots) and root.is_dir()
+            except (OSError, RuntimeError):
+                accessible_root = False
+            if not accessible_root:
+                unavailable()
+                continue
+            visited = False
+            for folder, dirs, filenames in os.walk(root, followlinks=False, onerror=unavailable):
+                if cancelled():
+                    return
+                if not visited:
+                    visited = True
+                    accessible += 1
+                    additions[entry['id']] = 0
+                dirs[:] = sorted(d for d in dirs if not d.startswith('.')) if entry['recursive'] else []
+                for filename in sorted(filenames):
+                    if time.monotonic() - last_report >= .5:
+                        if cancelled():
+                            return
+                        report.result['discovered'] = len(paths)
+                        report.save()
+                        last_report = time.monotonic()
+                    path = Path(folder, filename)
+                    if not filename.startswith('.') and path.suffix.lower() in SUPPORTED:
+                        try:
+                            source = path.resolve()
+                            if source.is_relative_to(root) and source.suffix.lower() in SUPPORTED and source.is_file() and source not in paths:
+                                paths[source]=entry['id']
+                        except (OSError, RuntimeError):
+                            continue
+        if not accessible:
+            raise ValueError('没有可访问的扫描目录，请检查 NAS 挂载与授权')
+        if cancelled():
+            return
+        report.result['discovered'] = len(paths)
+        report.save(phase='importing', total=len(paths))
+        import_discovered()
+        if not cancelled():
+            with store.db() as db:
+                db.execute('DELETE FROM scan_directories WHERE job_id=?',(jid,))
+                db.executemany('INSERT INTO scan_directories VALUES(?,?,?)',
+                               ((jid, key, count) for key,count in additions.items()))
     finally:
         with store.db() as db:
             db.execute('BEGIN IMMEDIATE')

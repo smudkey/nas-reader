@@ -140,8 +140,36 @@ def _pdf_layout(path, sections, cancelled, progress):
                             'geometry': len([line for line in text.splitlines() if line.strip()]) == 1,
                             'font': str(font.get('/BaseFont','')) if font else ''})
 
-        page.extract_text(visitor_text=visitor)
-        by_page[n] = (records, center_x)
+        # Native image placement is a source coordinate, not an extracted file.
+        # Ignore backgrounds, full-page scans, tiny ornaments and rotated pages.
+        figures = []
+        box = page.cropbox
+        width, height = float(box.width), float(box.height)
+        images = (page.get('/Resources') or {})
+        if hasattr(images, 'get_object'):
+            images = images.get_object()
+        images = images.get('/XObject', {}) if isinstance(images, dict) else {}
+        if hasattr(images, 'get_object'):
+            images = images.get_object()
+
+        def visit_image(op, args, cm, tm):
+            if op != b'Do' or not args or page.rotation or width <= 0 or height <= 0 or len(figures) >= 10:
+                return
+            try:
+                if images[args[0]].get_object().get('/Subtype') != '/Image':
+                    return
+                a,b,c,d,x,y = map(float, cm)
+                left = (x - float(box.left)) / width
+                top = (float(box.top) - y - d) / height
+                w,h = a / width, d / height
+                if (abs(b)+abs(c)<.01 and 0 <= left < 1 and 0 <= top < 1 and
+                        .24 <= w <= 1-left+.001 and .08 <= h <= 1-top+.001 and w*h < .72):
+                    figures.append((y, [round(v,5) for v in (left,top,w,h)]))
+            except (TypeError, KeyError, ValueError, AttributeError, IndexError):
+                return
+
+        page.extract_text(visitor_text=visitor, visitor_operand_before=visit_image)
+        by_page[n] = (records, center_x, figures)
         for record in records:
             weights[round(record['size'], 2)] += len(_compact(record['text']))
         if progress:
@@ -157,11 +185,12 @@ def _pdf_layout(path, sections, cancelled, progress):
             body = size
             break
     larger = sorted([size for size in weights if size / body >= 1.15], reverse=True)
-    for n, (records, center_x) in by_page.items():
+    for n, (records, center_x, figures) in by_page.items():
         _check_cancel(cancelled)
         baseline = min((record['x'] for record in records if abs(record['size'] / body - 1) < .1), default=0)
         styles = []
         previous = None
+        coordinates = []
         paragraphs = _paragraphs(indexed[n]['text'])
         for paragraph, runs in _aligned(indexed[n]['text'], records):
             record = max(runs, key=lambda run: len(_compact(run['text'])))
@@ -202,7 +231,15 @@ def _pdf_layout(path, sections, cancelled, progress):
                         style['joinPrevious'] = True
                         style['group'] = previous['style']['group']
             styles.append(style)
+            coordinates.append((record['y'],style))
             previous = {'style': style, 'record': record, 'text': text, 'geometry': geometry}
+        for y, rect in figures:
+            if not coordinates:
+                break
+            # The caption normally sits immediately below the image.
+            below = [item for item in coordinates if item[0] <= y + body*.5]
+            _,style = min(below or coordinates, key=lambda item: abs(item[0]-y))
+            style.setdefault('figure',rect)
         result['sections'][str(n)] = styles
 
     def bookmarks(items, level=1):

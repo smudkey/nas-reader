@@ -9,6 +9,7 @@ services:
     environment:
       DATA_DIR: /data
       LIBRARY_DIRS: /library
+      LIBRARY_HOST_ROOT_1: "${READER_LIBRARY:?Set READER_LIBRARY}"
       RUN_WORKER: "0"
       COOKIE_SECURE: "${COOKIE_SECURE:-0}"
     volumes:

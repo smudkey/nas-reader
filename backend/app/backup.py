@@ -9,7 +9,7 @@ from .covers import restore_automatic_covers, restore_manual_covers
 from .wishlist import reconcile_wishlist
 
 TABLES = ('books', 'versions', 'pages', 'notes', 'progress', 'shelves', 'preferences',
-          'intervals', 'exposures', 'directories', 'removed_books', 'layouts', 'wishlist')
+          'intervals', 'exposures', 'directories', 'removed_books', 'layouts', 'wishlist', 'reading_completions', 'source_names')
 DIGEST = re.compile(r'[a-f0-9]{64}')
 
 
@@ -166,6 +166,9 @@ def collapse(db, books, versions):
         SELECT b.dst,c.revision,c.source,c.page,COALESCE(v.dst,c.version_id),c.jpeg
         FROM manual_covers c JOIN backup_book_map b ON b.src=c.book_id
         LEFT JOIN backup_version_map v ON v.src=c.version_id""")
+    db.execute('UPDATE reading_completions AS c SET book_id=m.dst FROM backup_book_map m WHERE c.book_id=m.src')
+    from .accounts import remap
+    remap(db,books,versions)
     remap_shelves(db, books)
     db.execute('DELETE FROM books WHERE id IN (SELECT src FROM backup_book_map)')
     db.execute('DROP TABLE backup_book_map')
@@ -214,6 +217,8 @@ def restore(db, data, *, source_available):
                 row['book_id'] = books.get(row['book_id'], row['book_id'])
             if 'version_id' in row:
                 row['version_id'] = versions.get(row['version_id'], row['version_id'])
+            if table == 'source_names' and not db.execute('SELECT 1 FROM versions WHERE id=?',(row['version_id'],)).fetchone():
+                continue
             if table == 'shelves':
                 merge_shelf(db,row,books)
                 continue

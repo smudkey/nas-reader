@@ -19,7 +19,7 @@ export default function ProductInfo({origin,onClose}){
   })();
   return()=>{live=false;};
  },[origin]);
- const status={unconfigured:'未配置 NAS',checking:'正在检查连接…',connected:'已登录 · 书库管理员',login:'未登录或登录已失效',offline:'NAS 暂不可连接'}[state];
+ const status={unconfigured:'未配置 NAS',checking:'正在检查连接…',connected:'已登录 · '+(summary?.username||'admin')+(summary?.role==='reader'?'（读者）':'（管理员）'),login:'未登录或登录已失效',offline:'NAS 暂不可连接'}[state];
  return <Dialog title={productName} className="offline-info-dialog" onClose={onClose}>
   <dl className="offline-info-fields"><div><dt>手机版本</dt><dd>{version}</dd></div><div><dt>产品作者</dt><dd>{author}</dd></div></dl>
   <h3>NAS 信息</h3>

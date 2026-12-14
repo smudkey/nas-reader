@@ -5,10 +5,10 @@ import {recentReading} from './readingHistory';
 import './recentReading.css';
 
 export default function RecentReading({books,statusNames}:{books:readonly Book[];statusNames:Record<string,string>}){
- const recent=recentReading(books);
+ const recent=recentReading(books.filter(b=>b.status==='reading'));
  if(!recent.length)return null;
  return <section className="recent-reading" aria-labelledby="recent-reading-title">
-  <div className="section-heading"><h2 id="recent-reading-title">最近阅读</h2><a className="library-reading-more" href="#/library/reading">更多<ChevronRight size={16} aria-hidden="true"/></a></div>
+  <div className="section-heading"><h2 id="recent-reading-title">最近阅读</h2><a className="library-reading-more" href="#/library/reading">全部在读<ChevronRight size={16} aria-hidden="true"/></a></div>
   <ul>{recent.map(book=>{
    const position=book.progress!.position,finished=book.status==='finished';
    const percent=Number.isFinite(position.fraction)?Math.round(Math.max(0,Math.min(1,position.fraction!))*100):0;
@@ -17,7 +17,7 @@ export default function RecentReading({books,statusNames}:{books:readonly Book[]
      <Cover book={book} small/>
      <div className="recent-reading-info">
       <h3 title={book.title}>{book.title}</h3>
-      <span className="recent-reading-status" data-finished={finished}>{statusNames[book.status]||'在读'}</span>
+      <span className="recent-reading-status" data-finished={finished}>{book.author||statusNames[book.status]||'在读'}</span>
       {!finished&&<div className="recent-reading-meter"><progress value={percent} max={100} aria-label={`${book.title}的阅读进度`}/><span>{percent}%</span></div>}
      </div>
     </a>

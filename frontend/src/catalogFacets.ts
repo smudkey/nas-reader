@@ -1,7 +1,7 @@
 export const facetLabels={author:'作者',publisher:'出版社',tag:'标签'} as const;
 export type FacetKind=keyof typeof facetLabels;
 export type Facet={kind:FacetKind;value:string};
-export type CatalogBook={title:string;author?:string;publisher?:string;tags?:string[];isbn?:string;series?:string};
+export type CatalogBook={title:string;versions?:{format:string;filename?:string}[];author?:string;publisher?:string;tags?:string[];isbn?:string;series?:string};
 const normal=(value:string)=>value.normalize('NFKC').trim().toLocaleLowerCase();
 const locale=new Intl.Collator('zh-CN',{numeric:true});
 
@@ -85,6 +85,12 @@ export function matchesCatalog(book:CatalogBook,search:string,facet:Facet|null){
  }
  const term=normal(search);
  if(!term)return true;
+ const fmt=term.replace(/^\*?\./,'').toLowerCase();
+ if(book.versions?.some(v=>{
+  const code=v.format?.toLowerCase();
+  return code===fmt||(['md','markdown'].includes(fmt)&&['md','markdown'].includes(code))||
+   !!v.filename&&normal(v.filename).includes(term);
+ }))return true;
  const isbn=normalizeIsbn(term);
  if(isbn&&book.isbn===isbn)return true;
  return [book.title,book.author,book.publisher,book.series,book.isbn,...(Array.isArray(book.tags)?book.tags:[])]

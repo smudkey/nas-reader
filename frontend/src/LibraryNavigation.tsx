@@ -1,29 +1,31 @@
+import {useAdmin} from './account';
 import {Archive,Heart,Plus,Settings,Sparkles} from 'lucide-react';
 import NavGlyph from './NavGlyph';
-import type {Book,Shelf} from './api';
+import type {Shelf} from './api';
 import {statusNames} from './Library';
 import './libraryNavigation.css';
 
 const icons:Record<string,string>={to_read:'📚',reading:'📖',finished:'✅'};
 
-export function ReadingNavigation({books,filter,wishlist,wishCount}:{books:Book[];filter?:string;wishlist:boolean;wishCount:number}){
+export function ReadingNavigation({counts,filter,wishlist,wishCount}:{counts:Record<string,number>;filter?:string;wishlist:boolean;wishCount:number}){
  const current=(selected:boolean)=>selected?'page':undefined;
  return <>
   <h2 className="sidebar-reading-title">阅读</h2>
   <nav className="sidebar-reading" aria-label="阅读分类">
    {Object.entries(statusNames).map(([id,name])=><a key={id} href={'#/library/'+id} aria-current={current(filter===id)} className={filter===id?'active':undefined}>
-    <span className="sidebar-reading-emoji" aria-hidden="true">{icons[id]}</span><span>{name}</span><small>{books.filter(b=>b.status===id).length}</small>
+    <span className="sidebar-reading-emoji" aria-hidden="true">{icons[id]}</span><span>{name}</span><small>{counts[id]}</small>
    </a>)}
-   <a href="#/library/favorite" aria-current={current(filter==='favorite')} className={filter==='favorite'?'active':undefined}><NavGlyph icon={Heart} tone="favorite"/><span>收藏</span><small>{books.filter(b=>b.favorite).length}</small></a>
+   <a href="#/library/favorite" aria-current={current(filter==='favorite')} className={filter==='favorite'?'active':undefined}><NavGlyph icon={Heart} tone="favorite"/><span>收藏</span><small>{counts.favorite}</small></a>
    <a href="#/wishlist" aria-current={current(wishlist)} className={wishlist?'active':undefined}><NavGlyph icon={Sparkles} tone="wish"/><span>心愿单</span><small>{wishCount}</small></a>
   </nav>
  </>;
 }
 
 export function SidebarTools({removed,showRemoved,settings}:{removed:number;showRemoved:boolean;settings:boolean}){
+ const admin=useAdmin();
  return <nav className="sidebar-tools" aria-label="书库管理">
-  <a href="#/library/removed" aria-current={showRemoved?'page':undefined} className={showRemoved?'active':undefined}><NavGlyph icon={Archive} tone="archive"/>
-   <span>已移出</span><small>{removed}</small></a>
+  {admin&&<a href="#/library/removed" aria-current={showRemoved?'page':undefined} className={showRemoved?'active':undefined}><NavGlyph icon={Archive} tone="archive"/>
+   <span>已移出</span><small>{removed}</small></a>}
   <a href="#/settings" aria-current={settings?'page':undefined} className={settings?'active':undefined}><NavGlyph icon={Settings} tone="settings"/><span>设置</span></a>
  </nav>;
 }

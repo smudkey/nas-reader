@@ -56,9 +56,11 @@
       <label class="settings-check"><input type="checkbox" id="allow-http" aria-describedby="http-hint"/>允许通过 HTTP 连接可信局域网</label>
       <p class="settings-help" id="http-hint">仅限私有 IPv4 地址。HTTP 不加密，有 HTTPS 时优先使用 HTTPS。</p>
      </details>
-     <label for="nas-password" class="settings-label nas-password-label">书库密码</label>
+     <label for="nas-username" class="settings-label">书库账号</label>
+     <input id="nas-username" type="text" autocomplete="username" maxlength="40" required value="admin"/>
+     <label for="nas-password"  class="settings-label nas-password-label">书库密码</label>
      <input id="nas-password" type="password" maxlength="4096" autocomplete="current-password" aria-describedby="password-hint"/>
-     <p class="settings-help" id="password-hint">首次登录请填写密码；已有会话可留空。只保存登录会话。</p>
+     <p class="settings-help" id="password-hint">原管理员账号为 admin。切换账号请填写密码，已有同一账号的登录会话可留空。</p>
      <div class="settings-actions">
       <button class="primary" type="submit" value="login">登录并查看 NAS 书库</button>
       <button class="secondary" type="submit" value="save">仅保存地址</button>
@@ -66,7 +68,7 @@
      <p id="status" class="settings-feedback" role="status" hidden></p>
     </form>
     <details class="settings-disclosure settings-sync"><summary>查看同步规则</summary>
-     <ul><li>登录后，两种模式都会在 App 开启且 NAS 可连接时同步阅读进度、笔记和手机导入的书。</li><li>NAS 已有相同原件就跳过。NAS 上的书只有手动下载才会保存到手机。</li></ul>
+     <ul><li>登录后自动同步阅读进度和笔记。只有管理员会向公共书库上传手机导入的书。</li><li>NAS 已有相同原件就跳过。NAS 上的书只有手动下载才会保存到手机。</li></ul>
     </details>
    </div>
   </section>
@@ -76,6 +78,10 @@
    <div class="settings-sheet settings-task">
     <div><h3>导入到本机</h3><p class="settings-help">添加手机上的 PDF、EPUB 或文本文件，无需连接 NAS。</p></div>
     <a class="secondary settings-import-link" href="/index.html#import">导入文件</a>
+   </div>
+   <div class="settings-sheet settings-task">
+    <div><h3>离线空间</h3><p class="settings-help">查看本机文件大小、待同步状态，释放离线副本。</p></div>
+    <a class="secondary settings-import-link" href="/index.html#storage">管理空间</a>
    </div>
    <div class="settings-sheet settings-task">
     <div><h3>导入到 NAS</h3><p class="settings-help">上传书籍、扫描 NAS 目录，并查看结构整理与识别进度。</p><p id="nas-tasks-status" class="settings-help" role="status"></p></div>

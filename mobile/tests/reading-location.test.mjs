@@ -67,3 +67,12 @@ test('after closing, a fresh NAS position cannot silently replace a saved phone 
  assert.equal(reconcileRemoteProgress(pending,conflict,true).conflict,null);
  assert.deepEqual(reconcileRemoteProgress({...pending,position:{}},server,true).position,newer);
 });
+
+test('PDF comparisons tolerate rounding but distinguish the top and bottom of one column',()=>{
+ const first={mode:'original',section:4,pdfView:{columns:2,part:0,ratio:.12}};
+ const other=ratio=>({...first,pdfView:{...first.pdfView,ratio}});
+ assert.ok(sameReadingLocation(first,other(.14)));
+ assert.ok(!sameReadingLocation(first,other(.9)));
+ const details=progressComparison(first,'reading',other(.9),'reading');
+ assert.match(details[0],/12%/);assert.match(details[1],/90%/);
+});

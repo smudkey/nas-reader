@@ -1,5 +1,7 @@
 # 部署和构建
 
+普通用户登录、读者管理、数据备份范围和 TXT / Markdown 搜索请参阅[多用户书库与文本检索](reader-accounts.md)。
+
 ## 通过 Docker Compose 部署
 
 ### 1. 准备 NAS 和源码
@@ -9,12 +11,12 @@
 ```sh
 docker version
 docker compose version
-git clone --branch v1.2.17-r3 https://github.com/smudkey/nas-reader.git
+git clone --branch v1.2.18 https://github.com/smudkey/nas-reader.git
 cd nas-reader
 cp .env.example .env
 ```
 
-也可以下载 [1.2.17 修订版的 Source code 压缩包](https://github.com/smudkey/nas-reader/releases/tag/v1.2.17-r3)，在 NAS 解压后进入有 `compose.yaml` 的项目根目录，再复制配置文件。
+也可以下载 [1.2.18 的 Source code 压缩包](https://github.com/smudkey/nas-reader/releases/tag/v1.2.18)，在 NAS 解压后进入有 `compose.yaml` 的项目根目录，再复制配置文件。
 
 ### 2. 创建目录并配置 .env
 
@@ -58,7 +60,7 @@ docker compose logs --tail=80 app worker
 
 1. 从同一局域网打开 NAS 的书库地址。以 `192.168.1.20` 为例，浏览器打开 `http://192.168.1.20:8765`；也可运行 `curl http://192.168.1.20:8765/api/health` 检查服务。请使用 NAS 的实际地址和 `READER_PORT`。
 2. 首次使用时，在 NAS 终端执行 `docker compose exec -T app cat /data/setup-token.txt`，或在配置的 `READER_DATA` 目录读取 `setup-token.txt`。将设置码填入网页，再设置至少 12 个字符的管理员密码。设置码只需用来创建管理员；不要把它发给其他人。
-3. 登录后打开「设置 → 目录与导入 → 添加文档目录」，添加 `/library` 或其子目录，例如 `/library/理财`。这是**容器内**的藏书路径，浏览时应使用它。根据需要勾选包含子目录，再点「添加并扫描」。
+3. 登录后打开「设置 → 目录与导入 → 添加目录」，添加 `/library` 或其子目录，例如 `/library/理财`。这是**容器内**的藏书路径，浏览时应使用它。根据需要勾选包含子目录，再点「添加并扫描」。
 4. 到「书籍导入」查看扫描和结构整理进度。扫描支持 PDF、EPUB、TXT、Markdown；也可以在网页上传书籍。从应用中移出图书不会删除原文件。
 5. 如果需要 Android 同步，在 Android 客户端的「设置 → NAS 连接与同步」填写 NAS 书库的完整地址和端口。可信内网使用 HTTP 时，在手机端显式允许「局域网 HTTP」。
 
@@ -98,6 +100,8 @@ PYTHONPATH=backend python -m pytest backend/tests
 
 打包目标为 Linux x86_64，应用清单最低系统版本为 fnOS 1.2.1200；项目部署环境为 fnOS 1.2.1202。需先在飞牛应用中心安装并启动 Docker。
 
+飞牛安装包优先复用系统现有的 `trim-default`，找不到时使用 Docker 内置 `bridge`。应用通过宿主机端口提供网页访问，Web 与后台任务通过挂载的应用数据目录和 SQLite 交接任务，无需独立网段、固定容器 IP 或服务名解析。应用不创建或删除 Docker 网络。启动日志会记录所使用的现有网络。
+
 飞牛注册包名为 `dk-nas-reader`，应用名称为「NAS 书库」。构建飞牛安装包请使用当前主分支中包含 `appname=dk-nas-reader` 的源码。
 
 ### 1. 构建离线安装包
@@ -109,7 +113,7 @@ python3 tools/check_release_version.py
 npm --prefix frontend ci
 npm --prefix frontend run build
 
-version=1.2.17
+version=1.2.18
 image="dk-nas-reader-local:$version"
 archive="dist/dk-nas-reader-runtime-$version-amd64.tar.gz"
 mkdir -p dist
@@ -152,7 +156,7 @@ python3 tools/build_fpk.py --fnpack fnpack \
 1. 在应用中心选择「手动安装」，选取生成的 `dk-nas-reader-<版本>-fnos-offline.fpk`。
 2. 安装向导填写访问端口（默认 `8765`）和至少 12 个字符的管理员密码。可填写最多两个 NAS 文档根目录的绝对路径；留空时使用应用自动创建的 `dk-nas-reader/documents` 共享目录。
 3. 如果要扫描现有藏书，给 `dk-nas-reader` 应用用户授予所选目录的读取和遍历权限。若安装时未授权，先完成安装，再在飞牛应用配置中授权并填写文档根目录。
-4. 从飞牛桌面打开「NAS 书库」，用安装时设置的密码登录。通过 `.fpk` 安装不需要手工读取首次设置码。进入「设置 → 目录与导入 → 添加文档目录」，选择已授权的目录或子目录，再点「添加并扫描」。
+4. 从飞牛桌面打开「NAS 书库」，用安装时设置的密码登录。通过 `.fpk` 安装不需要手工读取首次设置码。进入「设置 → 目录与导入 → 添加目录」，选择已授权的目录或子目录，再点「添加并扫描」。
 5. 安装或启动失败时，在飞牛应用中心查看错误，确认 Docker 已启动、端口空闲、目录已授权。NAS 管理员可查看 `/var/log/dk-nas-reader/lifecycle.log` 获取安装和启动详情。
 
 ## Android 与 iOS

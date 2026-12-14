@@ -89,6 +89,33 @@ def version_file(store,version,roots,prefer_derived=True,*,max_size=None):
         raise VersionFileError(409,'此路径的文件内容已改变，请重新扫描目录。旧版记录与笔记已保留，不会关联到替换后的文件。')
     return source
 
+def markdown_parts(source):
+    """Keep headings inside fences literal and preserve continuous table rows.
+    Counts match the local reader's Unicode scalar count, including non-BMP text.
+    """
+    start = 0
+    fence = None
+    previous_row = False
+    for m in re.finditer(r'[^\n]*\n|[^\n]+$', source):
+        line = m[0].rstrip('\r\n')
+        boundary = m.start()
+        marker = re.match(r'^ {0,3}(\x60{3,}|~{3,})(.*)$', line)
+        row = '|' in line and not fence
+        if boundary > start and not fence and (
+                re.match(r'^(?:第[一二三四五六七八九十百\d]+[章节部]|#{1,3}[\t ])', line)
+                or boundary-start >= 24000 and line.strip() and not (row and previous_row)):
+            yield source[start:boundary]
+            start = boundary
+        if marker:
+            if not fence:
+                fence = marker[1]
+            elif marker[1].startswith(fence) and not marker[2].strip():
+                fence = None
+        previous_row = row
+    if start < len(source):
+        yield source[start:]
+
+
 def extract(path,fmt):
     meta={};sections=[]
     if fmt=='pdf':
@@ -123,12 +150,13 @@ def extract(path,fmt):
         try:content=raw.decode('utf-8-sig')
         except UnicodeDecodeError:
             match=from_bytes(raw).best();content=str(match) if match else raw.decode('gb18030',errors='replace')
-        parts=re.split(r'(?m)(?=^(?:第[一二三四五六七八九十百\d]+[章节部]|#{1,3} ))',content)
-        for part in parts:
-            if not part.strip():continue
-            # Bound section size to keep long TXT books responsive.
-            for offset in range(0,len(part),24000):
-                chunk=part[offset:offset+24000]
+        if fmt in ('md','markdown'):
+            chunks=markdown_parts(content)
+        else:
+            parts=re.split(r'(?m)(?=^(?:第[一二三四五六七八九十百\d]+[章节部]|#{1,3} ))',content)
+            chunks=(part[i:i+24000] for part in parts if part.strip() for i in range(0,len(part),24000))
+        for chunk in chunks:
+            if chunk and (fmt=='txt' or chunk.strip()):
                 sections.append({'n':len(sections),'title':chunk.splitlines()[0][:64] or '正文','text':chunk})
     return meta,sections
 
@@ -140,6 +168,7 @@ def import_file(store,path,roots=None,*,parent_id=None,original_name=None,report
             raise SourceChangedError('文件正在写入或已被替换，请稍后重新扫描')
     require_stable()
     if ext not in SUPPORTED:return None
+    original=Path(original_name.replace(chr(92),'/')).name if original_name else ''
     digest=sha(path)
     require_stable()
     def reuse(existing):
@@ -151,6 +180,8 @@ def import_file(store,path,roots=None,*,parent_id=None,original_name=None,report
         with store.db() as d:
             d.execute('UPDATE versions SET available=0 WHERE path=? AND hash<>?',(str(path),digest))
             d.execute('UPDATE versions SET path=?,available=1 WHERE id=?',(str(old if valid else path),existing['id']))
+            if original:
+                d.execute('INSERT OR IGNORE INTO source_names VALUES(?,?)',(existing['id'],original))
             if parent_id is None and not existing['available'] and existing['book_id']:reconcile_wishlist(d)
         outcome='failed' if report and existing['error'] and (existing['format'] in ('epub','pdf') and existing['pages']==0 and not existing['text_pages']) else (
             'unchanged' if valid and existing['available'] else 'relinked')
@@ -182,6 +213,7 @@ def import_file(store,path,roots=None,*,parent_id=None,original_name=None,report
                 stem=Path(original_name.replace('\\','/')).stem.strip()[:240] if original_name else path.stem
                 d.execute('INSERT INTO books(id,title,author,publisher,year,isbn,created,updated) VALUES(?,?,?,?,?,?,?,?)',(bid,meta.get('title') or stem or path.stem,meta.get('author',''),meta.get('publisher',''),year,meta.get('isbn',''),now(),now()))
             d.execute('INSERT INTO versions(id,book_id,hash,path,format,pages,text_pages,error,created) VALUES(?,?,?,?,?,?,?,?,?)',(vid,bid,digest,str(path),fmt,len(sections) if fmt=='pdf' else 0,sum(bool(s['text'].strip()) for s in sections),error,now()))
+            if original:d.execute('INSERT INTO source_names VALUES(?,?)',(vid,original))
             if cover is not None:
                 d.execute('INSERT INTO automatic_covers(version_id,revision,jpeg,retry_after) VALUES(?,?,?,?)',(vid,*cover))
             d.executemany('INSERT INTO pages VALUES(?,?,?,?)',[(vid,s['n'],s['title'],s['text']) for s in sections])

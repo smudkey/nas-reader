@@ -44,19 +44,29 @@ function FacetDialog({books,facet,onPick,onClose}:{books:readonly CatalogBook[];
  </Dialog>;
 }
 
-export function CatalogFacetControl({books,facet,onPick}:{books:readonly CatalogBook[];facet:Facet|null;onPick:(value:Facet|null)=>void}){
+export function CatalogFacetControl({books,facet,onPick,loadBooks}:{books:readonly CatalogBook[];facet:Facet|null;onPick:(value:Facet|null)=>void;loadBooks?:()=>Promise<CatalogBook[]>}){
  const [open,setOpen]=useState(false);
+ const [options,setOptions]=useState<CatalogBook[]>(),[busy,setBusy]=useState(false),[error,setError]=useState('');
+ const show=async()=>{
+  setError('');
+  if(loadBooks){
+   setBusy(true);
+   try{setOptions(await loadBooks());}catch(e){setError((e as Error).message);return;}finally{setBusy(false);}
+  }
+  setOpen(true);
+ };
  return <div className="catalog-facet-controls">
   <div className={'catalog-filter-control'+(facet?' has-facet':'')}>
    <button className="catalog-filter-open" type="button" aria-haspopup="dialog"
     aria-label={facet?'分类：'+facetLabels[facet.kind]+' '+facet.value:undefined}
-    title={facet?facetLabels[facet.kind]+'：'+facet.value:undefined} onClick={()=>setOpen(true)}>
+    title={facet?facetLabels[facet.kind]+'：'+facet.value:undefined} disabled={busy} onClick={show}>
     <NavGlyph icon={ListFilter} tone="filter"/><span>{facet?facetLabels[facet.kind]+'：'+facet.value:'分类'}</span>
    </button>
    {facet&&<button type="button" className="catalog-filter-clear"
     aria-label={'清除'+facetLabels[facet.kind]+'筛选：'+facet.value} onClick={()=>onPick(null)}><X size={15} aria-hidden="true"/></button>}
   </div>
-  {open&&<FacetDialog books={books} facet={facet} onPick={value=>{onPick(value);setOpen(false);}} onClose={()=>setOpen(false)}/>}
+  {error&&<span role="alert">{error}</span>}
+  {open&&<FacetDialog books={options??books} facet={facet} onPick={value=>{onPick(value);setOpen(false);}} onClose={()=>setOpen(false)}/>}
  </div>;
 }
 

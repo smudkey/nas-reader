@@ -64,7 +64,7 @@ export function capturePassage(view:HTMLElement,section:number,text:boolean):Pas
   const first=offset(start,range.startContainer,range.startOffset)+raw.length-raw.trimStart().length;
   const last=offset(end,range.endContainer,range.endOffset)-(raw.length-raw.trimEnd().length);
   const anchor:Note['anchor']={section:Number(start.dataset.section),offset:Number(start.dataset.paragraph),textOffset:first,mode:'text'};
-  if(start!==end){anchor.endSection=Number(end.dataset.section);anchor.endOffset=Number(end.dataset.paragraph);anchor.endTextOffset=Math.max(0,last);}
+  if(start!==end||start.querySelector('.text-source-syntax')){anchor.endSection=Number(end.dataset.section);anchor.endOffset=Number(end.dataset.paragraph);anchor.endTextOffset=Math.max(0,last);}
   return {quote,anchor};
  }
  const pdf=view.querySelector('[data-pdf-page]');

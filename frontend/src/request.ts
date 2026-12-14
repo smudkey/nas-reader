@@ -19,5 +19,7 @@ export async function requestJson<T=unknown>(url:string,init:RequestInit={},opti
   try{return await response.json() as T;}
   catch{throw new RequestError('NAS 返回的内容格式异常，请重新打开应用或检查访问地址。','response');}
  };
- try{return await Promise.race([execute(),deadline]);}finally{clearTimeout(timer);}
+ const abort=()=>controller.abort();
+ if(init.signal?.aborted)abort();else init.signal?.addEventListener('abort',abort,{once:true});
+ try{return await Promise.race([execute(),deadline]);}finally{clearTimeout(timer);init.signal?.removeEventListener('abort',abort);}
 }

@@ -2,9 +2,9 @@
 
 NAS 书库是一款自托管的私人电子书管理与阅读工具。把 NAS 上的藏书整理成可搜索的书库，在电脑、平板或手机上阅读；Android 客户端也可独立使用，导入或下载的书断网照样能读。
 
-**当前版本：1.2.17 修订版（r3） · 作者：Dong Kuifeng**
+**当前版本：1.2.18 · 作者：Dong Kuifeng**
 
-[下载 Android APK](https://github.com/smudkey/nas-reader/releases/download/v1.2.17-r3/nas-reader-android-1.2.17-settings.apk) · [查看发行说明与 SHA-256](https://github.com/smudkey/nas-reader/releases/tag/v1.2.17-r3) · [部署和构建](docs/install-and-build.md)
+[下载 Android APK](https://github.com/smudkey/nas-reader/releases/download/v1.2.18/nas-reader-android-1.2.18.apk) · [查看发行说明与 SHA-256](https://github.com/smudkey/nas-reader/releases/tag/v1.2.18) · [部署和构建](docs/install-and-build.md)
 
 ![NAS 书库网页版首页，展示最近阅读、全部图书和真实封面缩略图](docs/screenshots/library.png)
 
@@ -18,6 +18,13 @@ NAS 书库是一款自托管的私人电子书管理与阅读工具。把 NAS �
 | 记录与回顾 | 划选高亮、写备注和笔记，收藏书签；按图书查看笔记，查看阅读时间、天数与趋势。 |
 | 手机离线与同步 | 默认本地模式，可导入手机文件或按本下载 NAS 图书。联网后同步进度与笔记，进度冲突可选择保留位置；同一 PDF 可复用两端已有的识别正文。 |
 | 语音朗读 | 支持连续朗读、语速调整和逐句高亮；可用音色取决于设备提供的语音引擎。 |
+
+## 1.2.18 使用指南
+
+- [多用户与文本检索](docs/reader-accounts.md)：管理员可添加独立读者账号，个人进度、书单、笔记与统计分别保存。
+- [目录与导入](docs/import-workflow.md)：从已授权的根目录立即扫描，查看进度、异常和归档，设置定时扫描。
+- [智能书单、全文搜索和阅读报告](docs/discovery-and-reports.md)：按规则筛选图书，从搜索结果定位正文。
+- [阅读器版式](docs/reader-v2.2.md)：支持自动单双栏和按书设置。网页在线阅读不提供原件下载；需要离线阅读时，请使用 [Android 客户端](mobile/README.md)。
 
 ## 界面预览
 
@@ -43,7 +50,7 @@ NAS 书库是一款自托管的私人电子书管理与阅读工具。把 NAS �
 2. **下载源码并创建配置。** 在 NAS 上选择存放项目的目录，执行：
 
    ```sh
-   git clone --branch v1.2.17-r3 https://github.com/smudkey/nas-reader.git
+   git clone --branch v1.2.18 https://github.com/smudkey/nas-reader.git
    cd nas-reader
    cp .env.example .env
    ```
@@ -64,9 +71,9 @@ NAS 书库是一款自托管的私人电子书管理与阅读工具。把 NAS �
    docker compose exec -T app cat /data/setup-token.txt
    ```
 
-6. **扫描文档并开始阅读。** 登录后进入「设置 → 目录与导入 → 添加文档目录」，添加容器内的 `/library` 或其中的子目录，点「添加并扫描」。在「书籍导入」查看进度，完成后在「我的书库」打开图书。Compose 以只读方式挂载原始文档；上传的书籍、笔记和阅读记录写入 `READER_DATA`。
+6. **扫描文档并开始阅读。** 登录后进入「设置 → 目录与导入 → 添加目录」，添加容器内的 `/library` 或其中的子目录，点「添加并扫描」。在「导入与维护 → 任务队列」查看进度，完成后在「我的书库」打开图书。Compose 以只读方式挂载原始文档；上传的书籍、笔记和阅读记录写入 `READER_DATA`。
 
-**飞牛应用中心安装**：注册包名为 `dk-nas-reader`，应用名称为「NAS 书库」。应用尚未在飞牛应用商店发布。可以按[部署与构建指南](docs/install-and-build.md)构建签名安装包，在应用中心手动安装，安装后点击桌面图标打开。GitHub 发行页提供 Android APK 下载。
+**飞牛应用中心安装**：在飞牛应用商店搜索「NAS 书库」（`dk-nas-reader`），安装后点击桌面图标打开。自行构建安装包的步骤见[部署与构建指南](docs/install-and-build.md)。GitHub 发行页提供 Android APK 下载。
 
 ## 仓库结构
 

@@ -2,7 +2,7 @@ import {readingSummary} from './book-info.mjs';
 
 const timestamp=value=>Date.parse(value??'')||0;
 export function recentReading(local,source,limit=3){
- const remotes=new Map((source?.books??[]).map(book=>[book.id,book])),copies=new Set(),rows=new Map();
+ const remotes=new Map([...(source?.recent??[]),...(source?.books??[])].map(book=>[book.id,book])),copies=new Set(),rows=new Map();
  const add=(key,row)=>{
   if(readingSummary(row.remote??row.book,row.copy?.state).status!=='reading')return;
   const time=Math.max(timestamp(row.copy?.state?.openedAt),timestamp(row.copy?.state?.base),

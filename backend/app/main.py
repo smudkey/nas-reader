@@ -7,16 +7,19 @@ from fastapi import FastAPI,Request,HTTPException,UploadFile,File,Form,Query
 from fastapi.responses import FileResponse,JSONResponse,Response
 from fastapi.staticfiles import StaticFiles
 from starlette.middleware.gzip import GZipMiddleware
-from .storage import Store,uid,now,unpack
+from . import accounts
+from .storage import Store,uid,now,unpack,record_completion
 from .library import import_file,SUPPORTED,version_file,check_indexed_source,VersionFileError
 from .covers import add_cover_routes,cover_metadata
 from . import backup as library_backup
 from . import backup_export
+from .job_center import UploadSummary,archive_upload
 from .ingest import enqueue
+from .maintenance import MaintenancePatch, settings as maintenance_settings
 from .catalog_metadata import EDITABLE_BOOK_FIELDS,manual_metadata
 from .wishlist import add_wishlist_routes,reconcile_wishlist
-from .statistics import summarize,dt
-from .worker import loop
+from .statistics import query_summary,reading_dates,dt
+from .worker import loop,recover
 
 class ReaderGZipMiddleware(GZipMiddleware):
     async def __call__(self,scope,receive,send):
@@ -25,7 +28,7 @@ class ReaderGZipMiddleware(GZipMiddleware):
         path=scope.get('path','')
         if scope['type']=='http' and (path.startswith('/api/versions/') and path.endswith('/file')
                                       or path.startswith('/api/books/') and path.endswith('/cover')
-                                      or path=='/api/backup/download'):
+                                      or path in ('/api/backup/download','/api/restore/previous')):
             await self.app(scope,receive,send)
         else:await super().__call__(scope,receive,send)
 
@@ -37,7 +40,10 @@ def create_app(data_dir=None,library_roots=None,start_worker=True):
     store=Store(data_dir or os.getenv('DATA_DIR','./data'))
     roots=[Path(p).resolve() for p in (library_roots if library_roots is not None else os.getenv('LIBRARY_DIRS','').split(os.pathsep)) if p]
     aliases={}
-    for key,internal in [('LIBRARY_HOST_ROOT_1','/library'),('LIBRARY_HOST_ROOT_2','/library2')]:aliases.setdefault(Path(os.getenv(key,internal)).as_posix(),internal)
+    for i,root in enumerate(roots,1):
+        external=os.getenv(f'LIBRARY_HOST_ROOT_{i}')
+        if external and external.startswith('/'):
+            aliases.setdefault(external.rstrip('/') or '/',root)
     roots=[r for i,r in enumerate(roots) if not any(r.exists() and prev.exists() and r.samefile(prev) for prev in roots[:i])]
     token_file=store.root/'setup-token.txt'
     if not token_file.exists():token_file.write_text(secrets.token_urlsafe(24),encoding='utf-8')
@@ -53,17 +59,26 @@ def create_app(data_dir=None,library_roots=None,start_worker=True):
     async def lifespan(app):
         thread=None
         if start_worker and os.getenv('RUN_WORKER','1')=='1':
-            store.run("UPDATE jobs SET status='failed',detail='应用重启，任务可重试' WHERE status='running'")
+            recover(store)
             thread=threading.Thread(target=loop,args=(store,roots,stop),daemon=True);thread.start()
         yield
         stop.set()
         if thread:thread.join(2)
     app=FastAPI(title='NAS 书库',lifespan=lifespan,docs_url=None,redoc_url=None)
     app.add_middleware(ReaderGZipMiddleware,minimum_size=1000,compresslevel=4)
+    accounts.add_accounts(app,store,password_hash)
     app.state.store=store;app.state.roots=roots
     backup_progress=backup_export.DownloadProgress()
     from .mobile_sync import routes as mobile_routes
     app.include_router(mobile_routes(store, roots))
+    from .reader_parts import routes as reader_routes
+    app.include_router(reader_routes(store, roots))
+    from .catalog import routes as catalog_routes
+    app.include_router(catalog_routes(store))
+    from .discovery import routes as discovery_routes
+    app.include_router(discovery_routes(store))
+    from .restore_jobs import routes as restore_routes
+    app.include_router(restore_routes(store,roots))
     add_cover_routes(app,store,roots)
     add_wishlist_routes(app,store)
     def safe_path(path):
@@ -73,25 +88,49 @@ def create_app(data_dir=None,library_roots=None,start_worker=True):
         return p
     def directory_path(path):
         raw=str(path)
-        for external,internal in sorted(aliases.items(),key=lambda x:-len(x[0])):
-            if raw==external or raw.startswith(external+'/'):raw=internal+raw[len(external):];break
-        p=Path(raw).resolve()
-        if not any(p.is_relative_to(r) for r in roots):raise HTTPException(403,'目录尚未授权或挂载；请在飞牛应用设置中添加文档根目录')
-        if not p.is_dir():raise HTTPException(404,'目录不存在或无权访问，请检查飞牛目录授权')
+        if not raw or chr(0) in raw:raise HTTPException(400,'请选择文档目录')
+        candidate=Path(raw)
+        if not any(candidate.is_relative_to(root) for root in roots):
+            for external,internal in sorted(aliases.items(),key=lambda x:-len(x[0])):
+                if raw==external or raw.startswith(external.rstrip('/')+'/'):
+                    candidate=internal/raw[len(external):].lstrip('/')
+                    break
+        try:
+            p=candidate.resolve()
+            if not any(p.is_relative_to(r) for r in roots):
+                raise HTTPException(403,'该路径不在已配置的根目录内，请检查 NAS 应用的目录设置和读取授权。')
+            if not p.is_dir():raise HTTPException(404,'目录不存在或无权访问，请检查 NAS 挂载并重新扫描')
+        except (OSError,RuntimeError):
+            raise HTTPException(403,'无法打开目录，请检查路径和读取权限。')
         return p
     def display_path(path):
-        raw=str(path)
-        for external,internal in aliases.items():
-            if raw==internal or raw.startswith(internal+'/'):return external+raw[len(internal):]
-        return raw
+        p=Path(path)
+        for external,internal in sorted(aliases.items(),key=lambda x:-len(x[1].parts)):
+            if p==internal:return external
+            if p.is_relative_to(internal):return external.rstrip('/')+'/'+p.relative_to(internal).as_posix()
+        return str(path)
+    def directory_info(record):
+        path=Path(record['path'])
+        shown=display_path(path)
+        # Older mounts were named after the Docker target by default.
+        name=record['name']
+        if path in roots and name==path.name and shown!=str(path):
+            name=Path(shown).name or shown
+        return {**record,'name':name,'display_path':shown,'available':path.is_dir()}
+    def redact_source(v):
+        v['path']=Path(v.get('path') or '').name
+        v.pop('derived',None)
+        if v.get('error'):v['error']='原文件不可用或解析失败，请联系管理员'
     def book(bid):
         b=store.one('SELECT * FROM books WHERE id=?',(bid,))
         if not b:raise HTTPException(404,'图书不存在')
         b['removed']=store.one('SELECT book_id FROM removed_books WHERE book_id=?',(bid,)) is not None
-        b['versions']=store.rows('SELECT * FROM versions WHERE book_id=? ORDER BY created',(bid,))
+        b['versions']=store.rows('SELECT v.*,sn.filename FROM versions v LEFT JOIN source_names sn ON sn.version_id=v.id WHERE v.book_id=? ORDER BY created',(bid,))
         for v in b['versions']:
-            v['available']=bool(v['available']) and Path(v['path']).is_file();v['filename']=Path(v['path']).name
+            v['available']=bool(v['available']) and Path(v['path']).is_file();v['filename']=v.get('filename') or Path(v['path']).name
         p=store.one('SELECT p.* FROM progress p JOIN versions v ON v.id=p.version_id WHERE v.book_id=? ORDER BY p.updated DESC LIMIT 1',(bid,))
+        if accounts.current_reader.get():
+            for v in b['versions']:redact_source(v)
         b['progress']=p
         with store.db() as d:
             d.execute('BEGIN')
@@ -100,6 +139,7 @@ def create_app(data_dir=None,library_roots=None,start_worker=True):
     failures={}
     @app.middleware('http')
     async def security(request:Request,call_next):
+        context=None
         path=request.url.path
         if path.startswith('/api/'):
             if request.method not in ['GET','HEAD','OPTIONS']:
@@ -119,10 +159,19 @@ def create_app(data_dir=None,library_roots=None,start_worker=True):
                 if request.headers.get('x-requested-with')!='NASReader' or not valid_origin:return JSONResponse({'detail':'请求来源校验失败，请刷新页面后重试'},403)
             if path not in ['/api/health','/api/auth/status','/api/auth/setup','/api/auth/login','/api/auth/local-setup-code']:
                 token=request.cookies.get('reader_session','')
-                session=store.one('SELECT * FROM sessions WHERE token=? AND expires>?',(hashlib.sha256(token.encode()).hexdigest(),time.time())) if token else None
+                session=accounts.session(store,hashlib.sha256(token.encode()).hexdigest()) if token else None
                 if not session:return JSONResponse({'detail':'请先登录'},401)
                 request.state.session_hash=session['token']
-        response=await call_next(request)
+                request.state.web_login=session['web_login']
+                if session['user_id']!='admin':
+                    if not accounts.reader_allowed(request.method,path):
+                        return JSONResponse({'detail':'此项操作需要书库管理员权限'},403)
+                    writable=request.method!='GET' or path.endswith('/wishlist')
+                    context=accounts.current_reader.set(accounts.Reader(session['user_id'],session['library'],writable))
+        try:
+            response=await call_next(request)
+        finally:
+            if context is not None:accounts.current_reader.reset(context)
         response.headers['X-Content-Type-Options']='nosniff'
         response.headers['Referrer-Policy']='same-origin'
         response.headers['Content-Security-Policy']="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' blob: 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob:; connect-src 'self' blob:; worker-src 'self' blob:; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self'"
@@ -131,9 +180,21 @@ def create_app(data_dir=None,library_roots=None,start_worker=True):
                 response.headers['Cache-Control']='no-store'
         elif not path.startswith('/assets/'):response.headers['Cache-Control']='no-cache'
         return response
-    def login_response():
+    def browser_request(request):
+        headers=request.headers
+        return (any(k in headers for k in ('origin','referer','sec-fetch-mode','sec-fetch-site','sec-fetch-dest'))
+                or 'mozilla/' in headers.get('user-agent','').lower())
+    def login_response(request,name='admin',verified=None):
         token=secrets.token_urlsafe(32)
-        store.run('INSERT INTO sessions VALUES(?,?)',(hashlib.sha256(token.encode()).hexdigest(),time.time()+30*86400))
+        with store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            if verified is not None and not db.execute('''SELECT 1 FROM users u LEFT JOIN reader_accounts a
+                    ON a.owner=u.id WHERE u.id=? AND u.password=? AND (u.id='admin' OR a.enabled=1)''',
+                    (name,verified)).fetchone():
+                raise HTTPException(401,'账户不可用或密码已更改')
+            db.execute('DELETE FROM sessions WHERE expires<=?',(time.time(),))
+            db.execute('INSERT INTO sessions(token,expires,user_id,web_login) VALUES(?,?,?,?)',
+                       (hashlib.sha256(token.encode()).hexdigest(),time.time()+30*86400,name,browser_request(request)))
         r=JSONResponse({'ok':True});r.set_cookie('reader_session',token,max_age=30*86400,httponly=True,samesite='strict',secure=os.getenv('COOKIE_SECURE')=='1');return r
     @app.get('/api/health')
     def health():return {'ok':True}
@@ -144,15 +205,19 @@ def create_app(data_dir=None,library_roots=None,start_worker=True):
     @app.get('/api/auth/status')
     def status(request:Request):
         token=request.cookies.get('reader_session','')
-        return {'needs_setup':not bool(store.one('SELECT id FROM users LIMIT 1')),'authenticated':bool(token and store.one('SELECT token FROM sessions WHERE token=? AND expires>?',(hashlib.sha256(token.encode()).hexdigest(),time.time())))}
+        session=accounts.session(store,hashlib.sha256(token.encode()).hexdigest()) if token else None
+        result={'needs_setup':not bool(store.one('SELECT id FROM users LIMIT 1')),'authenticated':bool(session)}
+        if session:
+            result.update(username=session['user_id'],role='admin' if session['user_id']=='admin' else 'reader')
+        return result
     @app.post('/api/auth/setup')
-    def setup(body:dict):
+    def setup(body:dict,request:Request):
         if store.one('SELECT id FROM users LIMIT 1'):raise HTTPException(409,'管理员已创建，请登录')
         if not hmac.compare_digest(str(body.get('token','')).strip(),token_file.read_text().strip()):raise HTTPException(403,'设置码不正确')
         if len(body.get('password',''))<12:raise HTTPException(400,'密码至少 12 个字符')
         try:store.run('INSERT INTO users VALUES(?,?)',('admin',password_hash(body['password'])))
         except sqlite3.IntegrityError:raise HTTPException(409,'管理员已创建')
-        return login_response()
+        return login_response(request)
     @app.get('/api/auth/local-setup-code')
     def local_setup_code(request:Request):
         peer=request.client.host if request.client else ''
@@ -165,10 +230,11 @@ def create_app(data_dir=None,library_roots=None,start_worker=True):
     def login(body:dict,request:Request):
         host=request.client.host if request.client else 'local';tries=[t for t in failures.get(host,[]) if time.time()-t<300]
         if len(tries)>=10:raise HTTPException(429,'尝试次数较多，请五分钟后重试')
-        user=store.one('SELECT * FROM users LIMIT 1');value=body.get('password','')
-        if not user or not hmac.compare_digest(password_hash(value,user['password'].split(':')[0]),user['password']):
+        name=accounts.username(body.get('username','admin'))
+        user=store.one('SELECT * FROM users WHERE id=?',(name,));value=body.get('password','')
+        if not user or not isinstance(value,str) or len(value)>4096 or not hmac.compare_digest(password_hash(value,user['password'].split(':')[0]),user['password']):
             failures[host]=tries+[time.time()];raise HTTPException(401,'密码不正确')
-        failures.pop(host,None);return login_response()
+        failures.pop(host,None);return login_response(request,name,user['password'])
     @app.post('/api/auth/logout')
     def logout(request:Request):
         store.run('DELETE FROM sessions WHERE token=?',(hashlib.sha256(request.cookies.get('reader_session','').encode()).hexdigest(),))
@@ -185,8 +251,9 @@ def create_app(data_dir=None,library_roots=None,start_worker=True):
             data=[unpack(r) for r in d.execute('SELECT books.*,EXISTS(SELECT 1 FROM removed_books r WHERE r.book_id=books.id) removed FROM books'+where+' ORDER BY books.created DESC')]
             by_id={b['id']:b for b in data}
             for b in data:b['removed']=bool(b['removed']);b['versions']=[];b['progress']=None
-            for row in d.execute('SELECT v.* FROM versions v JOIN books ON books.id=v.book_id'+where+' ORDER BY v.created'):
-                v=unpack(row);v['filename']=Path(v['path']).name
+            for row in d.execute('SELECT v.*,sn.filename FROM versions v LEFT JOIN source_names sn ON sn.version_id=v.id JOIN books ON books.id=v.book_id'+where+' ORDER BY v.created'):
+                v=unpack(row);v['filename']=v.get('filename') or Path(v['path']).name
+                if accounts.current_reader.get():redact_source(v)
                 by_id[v['book_id']]['versions'].append(v)
             for row in d.execute('SELECT p.*,v.book_id FROM progress p JOIN versions v ON v.id=p.version_id JOIN books ON books.id=v.book_id'+where+' ORDER BY p.updated DESC'):
                 p=unpack(row);b=by_id[p.pop('book_id')]
@@ -216,6 +283,8 @@ def create_app(data_dir=None,library_roots=None,start_worker=True):
     def detail(bid:str):return book(bid)
     @app.patch('/api/books/{bid}')
     def edit(bid:str,body:dict):
+        if accounts.current_reader.get() and set(body)-{'status','favorite'}:
+            raise HTTPException(403,'仅管理员可以编辑公共书目')
         # Older screens may still try to apply cached candidates. Never turn
         # such a fill-only request into a normal overwrite.
         if body.get('fill_missing') is True:raise HTTPException(400,'在线资料查找已移除，请手工编辑图书资料')
@@ -234,7 +303,10 @@ def create_app(data_dir=None,library_roots=None,start_worker=True):
         with store.db() as d:
             d.execute('BEGIN IMMEDIATE')
             if not d.execute('SELECT 1 FROM books WHERE id=?',(bid,)).fetchone():raise HTTPException(404,'图书不存在')
-            if fields:d.execute('UPDATE books SET '+','.join(k+'=?' for k in fields)+',updated=? WHERE id=?',(*fields.values(),now(),bid))
+            if fields.get('status')=='finished':record_completion(d,bid)
+            if fields:
+                if not accounts.current_reader.get():fields['updated']=now()
+                d.execute('UPDATE books SET '+','.join(k+'=?' for k in fields)+' WHERE id=?',(*fields.values(),bid))
             if fields.keys() & {'title','author','isbn'}:reconcile_wishlist(d)
         return book(bid)
     @app.post('/api/books/{bid}/merge')
@@ -242,12 +314,13 @@ def create_app(data_dir=None,library_roots=None,start_worker=True):
         book(bid);other=body.get('other_id');book(other)
         if other==bid:raise HTTPException(400,'请选择另一条图书记录')
         with store.db() as d:
-            for table in ['versions','notes','intervals','exposures']:d.execute(f'UPDATE {table} SET book_id=? WHERE book_id=?',(bid,other))
+            for table in ['versions','notes','intervals','exposures','reading_completions']:d.execute(f'UPDATE {table} SET book_id=? WHERE book_id=?',(bid,other))
             d.execute('UPDATE wishlist SET book_id=? WHERE book_id=?',(bid,other))
             d.execute('UPDATE OR IGNORE manual_covers SET book_id=? WHERE book_id=?',(bid,other))
             for shelf in store.rows('SELECT * FROM shelves'):
                 ids=list(dict.fromkeys(bid if x==other else x for x in shelf['book_ids']))
                 d.execute('UPDATE shelves SET book_ids=? WHERE id=?',(json.dumps(ids),shelf['id']))
+            accounts.remap(d,{other:bid},{})
             d.execute('DELETE FROM books WHERE id=?',(other,))
             reconcile_wishlist(d)
         return book(bid)
@@ -298,27 +371,78 @@ def create_app(data_dir=None,library_roots=None,start_worker=True):
             # only if the library did not adopt it as an original source.
             if not store.one('SELECT id FROM versions WHERE path=?',(str(target),)):target.unlink(missing_ok=True)
     @app.get('/api/versions/{vid}/file')
-    def file(vid:str,original:bool=False):
+    def file(vid:str,request:Request,original:bool=False):
+        # Native offline clients request originals explicitly. Keep the
+        # browser on the reader representations, including pre-upgrade logins.
+        if request.state.web_login or browser_request(request) or request.headers.get('x-requested-with')!='NASReader':
+            raise HTTPException(403,'网页仅支持在线阅读，下载原书请使用安卓客户端')
         v=store.one('SELECT * FROM versions WHERE id=?',(vid,))
         if not v:raise HTTPException(404,'版本不存在')
         try:path=version_file(store,v,roots,prefer_derived=not original)
         except VersionFileError as e:raise HTTPException(e.status,e.detail)
         return FileResponse(path,media_type='application/pdf' if v['format']=='pdf' else 'application/octet-stream')
+    @app.get('/api/versions/{vid}/reading-map')
+    def reading_map(vid:str):
+        from .reading_map import reading_map as build_map
+        version=store.one('SELECT id,format,hash FROM versions WHERE id=?',(vid,))
+        if not version:raise HTTPException(404,'版本不存在')
+        return build_map(store,version)
     @app.get('/api/versions/{vid}/content')
-    def content(vid:str,structure:bool=False):
+    def content(vid:str,structure:bool=False,start:int=Query(0,ge=0,le=1000000),limit:int|None=Query(None,ge=1,le=128)):
         v=store.one('SELECT * FROM versions WHERE id=?',(vid,))
         if not v:raise HTTPException(404,'版本不存在')
         try:check_indexed_source(store,v,roots)
         except VersionFileError as e:v['available']=False;v['error']=e.detail
-        result={'version':v,'sections':store.rows('SELECT n,title,text FROM pages WHERE version_id=? ORDER BY n',(vid,))}
+        result={'version':v}
+        if limit is None:
+            result['sections']=store.rows('SELECT n,title,text FROM pages WHERE version_id=? ORDER BY n',(vid,))
+        else:
+            with store.db() as db:
+                db.execute('BEGIN')
+                result['total']=db.execute('SELECT count(*) FROM pages WHERE version_id=?',(vid,)).fetchone()[0]
+                result['sections']=[dict(r) for r in db.execute(
+                    'SELECT n,title,text FROM pages WHERE version_id=? AND n>=? ORDER BY n LIMIT ?',(vid,start,limit))]
+        if start and result['sections'] and v['format'] in ('md','markdown'):
+            from .reading_map import initial_fence
+            marker=initial_fence(store,v,start)
+            if marker:result['sections'][0]['fenceStart']=marker
         if structure:
             from .structure import layout_source_key, queue_layout
-            result['layout_pending']=queue_layout(store,v)
-            cached=store.one('SELECT value FROM layouts WHERE version_id=? AND source_hash IN (?,?)',(vid,layout_source_key(v),v['hash']))
-            layout=cached['value'] if cached else {}
+            result['layout_pending']=queue_layout(store,v) if not start else False
+            keys=(vid,layout_source_key(v),v['hash'])
+            if limit is not None:
+                with store.db() as db:
+                    where=' FROM layouts WHERE version_id=? AND source_hash IN (?,?)'
+                    layout={'sections':{}}
+                    if not start:
+                        outline=db.execute("SELECT json_extract(value,'$.outline')"+where,keys).fetchone()
+                        layout['outline']=json.loads(outline[0]) if outline and outline[0] else []
+                    rows=db.execute("""SELECT j.key,j.value FROM layouts,json_each(layouts.value,'$.sections') j
+                        WHERE version_id=? AND source_hash IN (?,?) AND CAST(j.key AS INTEGER) BETWEEN ? AND ?""",
+                        (*keys,start,start+limit-1))
+                    layout['sections']={r[0]:json.loads(r[1]) for r in rows}
+            else:
+                cached=store.one('SELECT value FROM layouts WHERE version_id=? AND source_hash IN (?,?)',keys)
+                layout=cached['value'] if cached else {}
             for section in result['sections']:section['structure']=layout.get('sections',{}).get(str(section['n']),[])
             result['outline']=layout.get('outline',[])
+        if accounts.current_reader.get():redact_source(v)
         return result
+    @app.get('/api/versions/{vid}/ocr')
+    def ocr_updates(vid:str,job:str='',after:int=Query(-1,ge=-1)):
+        with store.db() as db:
+            db.execute('BEGIN')
+            item=db.execute("""SELECT id,status,progress,total FROM jobs WHERE type='ocr' AND version_id=?
+                AND ((?='' AND status IN ('running','queued')) OR id=?)
+                ORDER BY created DESC LIMIT 1""",(vid,job,job)).fetchone()
+            if not item:return {'job':None}
+            batch=db.execute('SELECT batch,pages FROM ocr_batches WHERE job_id=? AND batch>? ORDER BY batch LIMIT 1',
+                             (item['id'],after)).fetchone()
+            sections=[]
+            if batch:
+                sections=[dict(r) for r in db.execute("""SELECT n,title,text FROM pages WHERE version_id=?
+                    AND n IN (SELECT value-1 FROM json_each(?)) ORDER BY n""",(vid,batch['pages']))]
+            return {'job':dict(item),'batch':batch['batch'] if batch else None,'sections':sections}
     @app.get('/api/notes')
     def notes(book_id:str|None=None):return store.rows('SELECT * FROM notes '+('WHERE book_id=? ' if book_id else '')+'ORDER BY updated DESC',(book_id,) if book_id else ())
     @app.post('/api/notes')
@@ -336,11 +460,17 @@ def create_app(data_dir=None,library_roots=None,start_worker=True):
         with store.db() as d:
             revision=body.get('revision');fields={k:body[k] for k in ['note','color','important'] if k in body}
             if not fields:return n
-            cur=d.execute('UPDATE notes SET '+','.join(k+'=?' for k in fields)+',revision=revision+1,updated=? WHERE id=? AND revision=?',(*fields.values(),now(),nid,revision))
-            if cur.rowcount!=1:raise HTTPException(409,'记录已在其他设备修改；请复制当前内容并刷新后合并')
+            d.execute('UPDATE notes SET '+','.join(k+'=?' for k in fields)+',revision=revision+1,updated=? WHERE id=? AND revision=?',(*fields.values(),now(),nid,revision))
+            if not d.total_changes:raise HTTPException(409,'记录已在其他设备修改；请复制当前内容并刷新后合并')
         return store.one('SELECT * FROM notes WHERE id=?',(nid,))
     @app.delete('/api/notes/{nid}')
-    def delete_note(nid:str):store.run('DELETE FROM notes WHERE id=?',(nid,));return {'ok':True}
+    def delete_note(nid:str,undo_highlight:bool=False):
+        with store.db() as db:
+            if undo_highlight:
+                db.execute("DELETE FROM notes WHERE id=? AND kind='highlight' AND revision=1 AND note=''",(nid,))
+                if not db.total_changes:raise HTTPException(409,'该标记已变化，已保留最新记录。')
+            else:db.execute('DELETE FROM notes WHERE id=?',(nid,))
+        return {'ok':True}
     @app.get('/api/progress/{vid}')
     def progress(vid:str):
         p=store.one('SELECT * FROM progress WHERE version_id=?',(vid,));return p['position'] if p else {}
@@ -354,6 +484,7 @@ def create_app(data_dir=None,library_roots=None,start_worker=True):
         position={key:value for key,value in body.items() if key not in ('completed','restart')}
         with store.db() as d:
             d.execute('INSERT OR REPLACE INTO progress VALUES(?,?,?)',(vid,json.dumps(position),now()))
+            if completed:record_completion(d,v['book_id'])
             d.execute("UPDATE books SET status=CASE WHEN ? THEN 'finished' WHEN ? OR status='to_read' THEN 'reading' ELSE status END WHERE id=?",(completed,restart,v['book_id']))
         return position
     @app.get('/api/preferences')
@@ -366,8 +497,31 @@ def create_app(data_dir=None,library_roots=None,start_worker=True):
         try:patch=validated_preferences(body)
         except ValueError as e:raise HTTPException(400,str(e))
         value={**preferences(),**patch};store.run("INSERT OR REPLACE INTO preferences VALUES('reader',?)",(json.dumps(value),));return value
+    @app.get('/api/preferences/book/{bid}')
+    def book_preferences(bid:str):
+        from .preferences import validated_preferences
+        if not store.one('SELECT id FROM books WHERE id=?',(bid,)):
+            raise HTTPException(404,'图书不存在')
+        saved=store.one('SELECT value FROM preferences WHERE key=?',('reader:'+bid,))
+        return {'specific':bool(saved),'values':validated_preferences(saved['value'],strict=False) if saved else preferences()}
+
+    @app.patch('/api/preferences/book/{bid}')
+    def save_book_preferences(bid:str,body:dict):
+        from .preferences import validated_preferences
+        current=book_preferences(bid)
+        try:patch=validated_preferences(body)
+        except ValueError as e:raise HTTPException(400,str(e))
+        value={**current['values'],**patch}
+        store.run('INSERT OR REPLACE INTO preferences VALUES(?,?)',('reader:'+bid,json.dumps(value)))
+        return value
+
+    @app.delete('/api/preferences/book/{bid}')
+    def reset_book_preferences(bid:str):
+        store.run('DELETE FROM preferences WHERE key=?',('reader:'+bid,))
+        return preferences()
+
     def ordered_shelves(d):
-        rows=[{**dict(r),'book_ids':json.loads(r['book_ids'])} for r in d.execute('SELECT * FROM shelves ORDER BY rowid')]
+        rows=[{**dict(r),'book_ids':json.loads(r['book_ids'])} for r in d.execute('SELECT * FROM shelves')]
         saved=d.execute("SELECT value FROM preferences WHERE key='shelf_order'").fetchone()
         order=json.loads(saved['value']) if saved else []
         ranks={sid:i for i,sid in enumerate(order)}
@@ -475,6 +629,36 @@ def create_app(data_dir=None,library_roots=None,start_worker=True):
     def job_center(archive_page:int=Query(1,ge=1),archive_size:int=Query(10,ge=1,le=50),include_archive:bool=False):
         from .job_center import center
         return center(store,archive_page,archive_size,include_archive)
+    @app.get('/api/maintenance')
+    def maintenance():
+        return maintenance_settings(store)
+
+    @app.patch('/api/maintenance')
+    def update_maintenance(patch:MaintenancePatch):
+        return maintenance_settings(store,patch)
+
+    @app.get('/api/jobs/overview')
+    def job_overview(active_page:int=Query(1,ge=1),active_size:int=Query(6,ge=1,le=50),
+                     archive_page:int=Query(1,ge=1),archive_size:int=Query(10,ge=1,le=50),
+                     include_archive:bool=False, include_attention:bool=False,
+                     archive_status:str=Query('all',pattern='^(all|done|failed|cancelled)$'),
+                     locate:str=Query('',max_length=128)):
+        from .job_center import overview
+        result=overview(store,active_page,active_size,archive_page,archive_size,include_archive,
+                        archive_status,include_attention,locate)
+        for page in (result['active'],result['archive']):
+            for job in page['items']:
+                scope=job.pop('directory_path',None)
+                if scope:job['display_path']=display_path(scope)
+                if scope and Path(scope) in roots and job['directory_name']==Path(scope).name:
+                    job['directory_name']=Path(display_path(scope)).name or job['directory_name']
+        return result
+
+    @app.post('/api/jobs/uploads')
+    def upload_report(batch:UploadSummary):
+        try:return archive_upload(store,batch)
+        except ValueError as error:raise HTTPException(422,str(error))
+
     @app.get('/api/jobs/{jid}/children')
     def job_children(jid:str,page:int=Query(1,ge=1),page_size:int=Query(20,ge=1,le=50)):
         from .job_center import children
@@ -500,7 +684,7 @@ def create_app(data_dir=None,library_roots=None,start_worker=True):
             v=store.one('SELECT * FROM versions WHERE id=?',(body.get('version_id'),))
             if not v or v['format']!='pdf':raise HTTPException(400,'只有 PDF 可以文字识别')
             a=body.get('start_page') or 1;b=body.get('end_page') or v['pages']
-            if not 1<=a<=b<=v['pages']:raise HTTPException(400,'页码范围无效')
+            if type(a)!=int or type(b)!=int or not 1<=a<=b<=v['pages']:raise HTTPException(400,'页码范围无效')
         elif typ=='layout':
             v=store.one('SELECT * FROM versions WHERE id=?',(body.get('version_id'),))
             if not v:raise HTTPException(404,'版本不存在')
@@ -508,7 +692,13 @@ def create_app(data_dir=None,library_roots=None,start_worker=True):
             queue_layout(store,v)
             job=store.one("SELECT id FROM jobs WHERE type='layout' AND version_id=? ORDER BY created DESC LIMIT 1",(v['id'],))
             return {'id':job['id'] if job else None}
-        jid=uid();store.run('INSERT INTO jobs(id,type,version_id,start_page,end_page,total,created,updated) VALUES(?,?,?,?,?,?,?,?)',(jid,typ,v['id'],a,b,b-a+1,now(),now()));return {'id':jid}
+        with store.db() as d:
+            d.execute('BEGIN IMMEDIATE')
+            active=d.execute("SELECT id FROM jobs WHERE type='ocr' AND status IN ('queued','running') AND cancel=0 AND version_id=? AND start_page<=? AND end_page>=?",(v['id'],a,b)).fetchone()
+            if active:return {'id':active[0],'reused':True}
+            jid=uid()
+            d.execute('INSERT INTO jobs(id,type,version_id,start_page,end_page,total,created,updated) VALUES(?,?,?,?,?,?,?,?)',(jid,typ,v['id'],a,b,b-a+1,now(),now()))
+            return {'id':jid}
     @app.post('/api/jobs/{jid}/{action}')
     def job_action(jid:str,action:str):
         j=store.one('SELECT * FROM jobs WHERE id=?',(jid,))
@@ -518,11 +708,29 @@ def create_app(data_dir=None,library_roots=None,start_worker=True):
                 db.execute('BEGIN IMMEDIATE')
                 db.execute("UPDATE jobs SET cancel=1,status=CASE WHEN status='queued' THEN 'cancelled' ELSE status END,updated=? WHERE id=?",(now(),jid))
                 if j['type']=='scan':db.execute("UPDATE jobs SET cancel=1,status=CASE WHEN status='queued' THEN 'cancelled' ELSE status END,updated=? WHERE parent_id=? AND status IN ('queued','running')",(now(),jid))
-        elif action=='retry' and j['status'] in ['failed','cancelled']:
-            if j['type'] in ('scan','covers'):
-                option=store.one('SELECT strategy FROM scan_options WHERE job_id=?',(jid,)) if j['type']=='scan' else None
-                return {'ok':True,**enqueue(store,j['type'],j['version_id'],option['strategy'] if option else 'incremental')}
-            store.run("UPDATE jobs SET cancel=0,status='queued',detail='',progress=0,updated=? WHERE id=?",(now(),jid))
+        elif action in ('review','retry'):
+            from .job_center import ATTENTION
+            from .ingest import enqueue_in
+            with store.db() as db:
+                db.execute('BEGIN IMMEDIATE')
+                current=db.execute('SELECT * FROM jobs WHERE id=?',(jid,)).fetchone()
+                pending=db.execute(ATTENTION+'SELECT 1 FROM pending WHERE id=?',(jid,)).fetchone()
+                if not current:raise HTTPException(404,'任务不存在')
+                if action=='review':
+                    if not pending:raise HTTPException(409,'该任务已处理或仍在运行')
+                    db.execute('INSERT OR REPLACE INTO job_reviews VALUES(?,?)',(jid,now()))
+                elif current['type'] in ('scan','covers') and (current['status'] in ('failed','cancelled') or pending):
+                    if current['type']=='scan' and current['version_id'] and not db.execute(
+                            'SELECT 1 FROM directories WHERE id=?',(current['version_id'],)).fetchone():
+                        raise HTTPException(409,'原目录已移除，请重新添加目录后扫描')
+                    option=db.execute('SELECT strategy FROM scan_options WHERE job_id=?',(jid,)).fetchone()
+                    retry=enqueue_in(db,current['type'],current['version_id'],option[0] if option else 'incremental')
+                    db.execute('INSERT OR REPLACE INTO job_reviews VALUES(?,?)',(jid,now()))
+                    return {'ok':True,**retry}
+                elif current['type'] in ('layout','ocr') and current['status'] in ('failed','cancelled'):
+                    db.execute("UPDATE jobs SET cancel=0,status='queued',detail='',progress=CASE WHEN type='ocr' THEN progress ELSE 0 END,updated=? WHERE id=?",(now(),jid))
+                    db.execute('DELETE FROM job_reviews WHERE job_id IN (?,?)',(jid,current['parent_id']))
+                else:raise HTTPException(400,'当前状态不能执行此操作')
         else:raise HTTPException(400,'当前状态不能执行此操作')
         return {'ok':True}
     @app.post('/api/activity')
@@ -542,16 +750,12 @@ def create_app(data_dir=None,library_roots=None,start_worker=True):
                 if count and entry.get('anchor'):d.execute('INSERT OR IGNORE INTO exposures VALUES(?,?,?,?,?)',(v['id'],str(entry['anchor'])[:1000],v['book_id'],count,b.isoformat()))
         return {'ok':True}
     @app.get('/api/statistics')
-    def statistics(start:str|None=None,end:str|None=None,book_id:str|None=None,tz:str='Asia/Shanghai'):
-        end=end or date.today().isoformat();start=start or (date.today()-timedelta(days=29)).isoformat()
+    def statistics(start:str|None=None,end:str|None=None,book_id:str|None=None,tz:str='Asia/Shanghai',lifetime:bool=False):
         try:
-            if (date.fromisoformat(end)-date.fromisoformat(start)).days not in range(0,3661):raise ValueError()
-            intervals=store.rows('SELECT * FROM intervals');exposures=store.rows('SELECT * FROM exposures')
-            data=summarize(intervals,exposures,start,end,tz)
-            if book_id:data=summarize([r for r in intervals if r['book_id']==book_id],[r for r in exposures if r['book_id']==book_id],start,end,tz)
+            start,end=reading_dates(store,start,end,tz,book_id,lifetime)
+            if not lifetime and (date.fromisoformat(end)-date.fromisoformat(start)).days not in range(0,3661):raise ValueError()
+            data=query_summary(store,start,end,tz,book_id)
         except (ValueError,KeyError):raise HTTPException(400,'日期或时区无效，单次查询最多十年')
-        data['titles']={b['id']:b['title'] for b in store.rows('SELECT id,title FROM books')}
-        data['coverage']=store.rows('SELECT book_id,sum(text_pages) text_pages,sum(pages) pages FROM versions WHERE book_id IS NOT NULL GROUP BY book_id')
         data['updated']=now();return data
     @app.get('/api/config')
     def config():return {'library_roots':[str(p) for p in roots],'library_display_roots':[display_path(p) for p in roots],'ocr_languages':os.getenv('OCR_LANGUAGES','chi_sim+eng'),'data_dir':str(store.root)}
@@ -562,17 +766,28 @@ def create_app(data_dir=None,library_roots=None,start_worker=True):
         try:
             for c in sorted(p.iterdir(),key=lambda x:x.name.casefold()):
                 if c.is_dir() and not c.name.startswith('.') and any(c.resolve().is_relative_to(r) for r in roots):children.append({'name':c.name,'path':str(c),'display_path':display_path(c)})
-        except PermissionError:raise HTTPException(403,'无权浏览此目录，请检查飞牛目录授权')
+        except (OSError,RuntimeError):raise HTTPException(403,'无法浏览此目录，请检查飞牛目录授权')
         parent=str(p.parent) if any(p.parent.is_relative_to(r) for r in roots) else None
         return {'path':str(p),'display_path':display_path(p),'parent':parent,'directories':children}
     @app.get('/api/directories')
-    def directories():return [{**r,'display_path':display_path(r['path']),'available':Path(r['path']).is_dir()} for r in store.rows('SELECT * FROM directories ORDER BY created')]
+    def directories():
+        from .job_center import last_scans
+        with store.db() as db:
+            last=last_scans(db)
+            return [dict(directory_info(dict(r)),last_scan=last.get(r['id']))
+                    for r in db.execute('SELECT * FROM directories ORDER BY created')]
     @app.post('/api/directories')
     def add_directory(body:dict):
-        p=directory_path(body.get('path',''));existing=store.one('SELECT * FROM directories WHERE path=?',(str(p),))
-        if existing:return existing
-        did=uid();store.run('INSERT INTO directories VALUES(?,?,?,?,?)',(did,str(p),str(body.get('name') or p.name)[:100],bool(body.get('recursive',True)),now()))
-        return store.one('SELECT * FROM directories WHERE id=?',(did,))
+        p=directory_path(body.get('path',''))
+        shown=display_path(p)
+        name=(str(body.get('name') or '').strip() or Path(shown).name or shown)[:100]
+        with store.db() as db:
+            db.execute('BEGIN IMMEDIATE')
+            existing=db.execute('SELECT * FROM directories WHERE path=?',(str(p),)).fetchone()
+            if existing:return {**directory_info(dict(existing)),'existing':True}
+            did=uid()
+            db.execute('INSERT INTO directories VALUES(?,?,?,?,?)',(did,str(p),name,bool(body.get('recursive',True)),now()))
+            return directory_info(dict(db.execute('SELECT * FROM directories WHERE id=?',(did,)).fetchone()))
     @app.delete('/api/directories/{did}')
     def delete_directory(did:str):store.run('DELETE FROM directories WHERE id=?',(did,));return {'ok':True,'detail':'已移除扫描目录，原文件、图书记录与笔记均保留'}
     @app.get('/api/backup')

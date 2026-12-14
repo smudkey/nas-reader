@@ -162,6 +162,7 @@ final class NasReaderPlugin: CAPPlugin, CAPBridgedPlugin {
             call.reject("书库地址无效。HTTP 仅可用于你确认过的私有局域网 IPv4 地址。")
             return
         }
+        let username = call.getString("username") ?? "admin"
         let password = call.getString("password") ?? ""
         guard password.utf16.count <= 4096 else { call.reject("密码过长。", "400"); return }
         if password.isEmpty {
@@ -171,7 +172,7 @@ final class NasReaderPlugin: CAPPlugin, CAPBridgedPlugin {
         NasProbe.start(origin: origin) { error in
             if let error = error { call.reject(error); return }
             do {
-                try NasOfflineTransport.login(origin: origin, password: password) { result, detail, code in
+                try NasOfflineTransport.login(origin: origin, username: username, password: password) { result, detail, code in
                     guard let cookie = result?["cookie"] as? HTTPCookie else {
                         call.reject(detail ?? "暂时连不上 NAS，请检查连接后重试。", code ?? "network")
                         return
@@ -194,7 +195,11 @@ final class NasReaderPlugin: CAPPlugin, CAPBridgedPlugin {
             call.reject("图书或 NAS 地址已变化，请刷新书库。")
             return
         }
-        let query = call.getBool("restart") == true ? "?restart=1" : ""
+        var query = call.getBool("restart") == true ? "?restart=1" : ""
+        if let passage = call.getString("passage"),
+           passage.range(of: #"\Anote=[a-zA-Z0-9_-]{1,80}\z"#, options: .regularExpression) != nil || passage.range(of: #"\Asection=[0-9]{1,7}&hit=[0-9]{1,9}\.[0-9]{1,9}\.[0-9]{1,3}\z"#, options: .regularExpression) != nil {
+            query = "?" + passage
+        }
         openReader(call, address: origin, allowHTTP: origin.hasPrefix("http://"), path: "/#/read/" + book + "/" + version + query)
     }
 
@@ -204,12 +209,12 @@ final class NasReaderPlugin: CAPPlugin, CAPBridgedPlugin {
         let isBookMetadata = path.range(of: #"\A/api/books/[0-9a-f]{32}\z"#, options: .regularExpression) != nil
         let isShelfMembership = path.range(of: #"\A/api/shelves/[0-9a-f]{32}/books(?:/remove)?\z"#, options: .regularExpression) != nil
         let isBookCover = path.range(of: #"\A/api/mobile/cover/[0-9a-f]{32}\z"#, options: .regularExpression) != nil
-        if isShelfOrder || isBookMetadata || isShelfMembership || isBookCover || ["/api/mobile/wishlist", "/api/mobile/sync", "/api/mobile/import", "/api/mobile/pdf-text", "/api/shelves"].contains(path), let body = call.getObject("body"),
+        if isShelfOrder || isBookMetadata || isShelfMembership || isBookCover || ["/api/catalog/notes", "/api/search/text", "/api/smart-shelves", "/api/catalog/pick", "/api/mobile/wishlist", "/api/mobile/sync", "/api/mobile/import", "/api/mobile/pdf-text", "/api/shelves"].contains(path), let body = call.getObject("body"),
            let data = try? JSONSerialization.data(withJSONObject: body), data.count <= 400_000 {
             runOffline(call, path: path, body: data, method: isBookMetadata ? "PATCH" : isShelfOrder ? "PUT" : "POST")
             return
         }
-        let get = #"\A/api/(?:about|books|shelves|preferences|mobile/identity|mobile/wishlist|mobile/(?:state|cover)/[0-9a-f]{32}|versions/[0-9a-f]{32}/content\?structure=true)\z"#
+        let get = #"\A/api/(?:about|books|statistics\?(?:lifetime=true|start=[0-9]{4}-[0-9]{2}-[0-9]{2}&end=[0-9]{4}-[0-9]{2}-[0-9]{2})|catalog/summary|catalog/page\?index=true|catalog/page\?page=[0-9]+&size=[0-9]+(?:&scope=reading)?|shelves|preferences|mobile/identity|mobile/wishlist|mobile/(?:state|cover)/[0-9a-f]{32}|versions/[0-9a-f]{32}/content\?structure=true(?:&start=[0-9]+&limit=[0-9]+)?)\z"#
         guard path.range(of: get, options: .regularExpression) != nil, call.getObject("body") == nil else {
             call.reject("不支持此书库操作。", "400")
             return
@@ -356,13 +361,13 @@ private final class NasOfflineTransport: NSObject, URLSessionDataDelegate, @unch
             temporary = temp
         } else { temporary = nil; file = nil }
     }
-    static func login(origin: URL, password: String, completion: @escaping ([String: Any]?, String?, String?) -> Void) throws {
+    static func login(origin: URL, username: String, password: String, completion: @escaping ([String: Any]?, String?, String?) -> Void) throws {
         guard let endpoint = URL(string: "/api/auth/login", relativeTo: origin)?.absoluteURL else {
             completion(nil, "书库地址无效。", "400"); return
         }
         var request = URLRequest(url: endpoint)
         request.httpMethod = "POST"
-        request.httpBody = try JSONSerialization.data(withJSONObject: ["password": password])
+        request.httpBody = try JSONSerialization.data(withJSONObject: ["username": username, "password": password])
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         request.setValue("application/json", forHTTPHeaderField: "Accept")
         request.setValue("NASReader", forHTTPHeaderField: "X-Requested-With")

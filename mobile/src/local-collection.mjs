@@ -44,7 +44,7 @@ export function accumulate(state,activity){
  for(const exposure of (activity.exposures??[]).slice(0,100)){
   if(typeof exposure.anchor!=='string'||exposure.anchor.length>250||Object.hasOwn(seen,exposure.anchor))continue;
   seen[exposure.anchor]=1;
-  if(Number.isFinite(exposure.words))words+=Math.max(0,Math.min(50000,exposure.words));
+  if(Number.isFinite(exposure.words))words+=Math.max(0,Math.min(1000,Math.trunc(exposure.words)));
  }
  return {...current,seconds:current.seconds+seconds,words:current.words+words,
   days:{...current.days,[date]:(current.days[date]??0)+seconds},seen,receipts:[...current.receipts.slice(-127),activity.id]};

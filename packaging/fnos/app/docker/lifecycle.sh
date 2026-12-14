@@ -5,6 +5,7 @@ READER_IMAGE=__NAS_READER_RUNTIME_IMAGE__
 READER_PROJECT=dk-nas-reader
 READER_WEB="${READER_PROJECT}-web"
 READER_WORKER="${READER_PROJECT}-worker"
+READER_DOCKER_NETWORK=bridge
 reader_fail() {
   printf '%s\n' "$*" >&2
   if [ -n "${TRIM_TEMP_LOGFILE:-}" ]; then printf '%s\n' "$*" > "$TRIM_TEMP_LOGFILE"; fi
@@ -71,7 +72,23 @@ reader_load_image() {
   fi
   reader_image_matches || reader_fail "运行镜像身份校验失败，实际 ID 已记录。日志：$READER_LOG"
 }
-reader_compose() { docker compose -p "$READER_PROJECT" -f "$TRIM_APPDEST/docker/docker-compose.yaml" "$@"; }
+reader_select_network() {
+  local networks
+  networks="$(docker network ls --format '{{.Name}}')" ||
+    reader_fail '无法读取 Docker 网络列表，请检查飞牛 Docker 服务。'
+  if grep -Fxq -- trim-default <<< "$networks"; then
+    READER_DOCKER_NETWORK=trim-default
+  elif grep -Fxq -- bridge <<< "$networks"; then
+    READER_DOCKER_NETWORK=bridge
+  else
+    reader_fail '未找到飞牛 trim-default 或 Docker 内置 bridge 网络，请检查 Docker 网络配置。'
+  fi
+  printf 'Docker service network: %s (existing)\n' "$READER_DOCKER_NETWORK" >> "$READER_LOG"
+}
+reader_compose() {
+  # Direct network_mode keeps Compose from managing a project bridge.
+  READER_DOCKER_NETWORK="$READER_DOCKER_NETWORK" docker compose -p "$READER_PROJECT" -f "$TRIM_APPDEST/docker/docker-compose.yaml" "$@"
+}
 reader_managed_data() {
   local data
   data="$(readlink -f -- "$TRIM_PKGVAR")" || return 1
@@ -119,6 +136,7 @@ finally:
 }
 reader_start() {
   reader_docker; reader_env check; reader_data; reader_owned
+  reader_select_network
   if ! reader_image_matches; then reader_load_image; fi
   reader_prepare_database
   local started project database_error

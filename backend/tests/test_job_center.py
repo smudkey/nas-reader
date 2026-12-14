@@ -127,3 +127,49 @@ def test_layout_queued_during_scan_cancellation_cannot_escape_cancellation(clien
     queue_layout(store, version, parent_id='cancelled-scan')
     children = store.rows("SELECT * FROM jobs WHERE parent_id='cancelled-scan'")
     assert len(children) == 1 and children[0]['status'] == 'cancelled' and children[0]['cancel'] == 1
+
+
+def test_active_queue_follows_children_and_excludes_finished_jobs(client):
+    store=client.app.state.store
+    add_job(store,'scan-finished')
+    add_job(store,'still-working','layout','running',parent='scan-finished')
+    add_job(store,'queued-child','layout','queued',parent='scan-finished')
+    add_job(store,'other-scan','scan','queued')
+    add_job(store,'old-cover','covers','done')
+    add_job(store,'failed','ocr','failed')
+    add_job(store,'cancelled','layout','cancelled')
+    add_job(store,'old-ocr','ocr','running')
+    add_job(store,'orphan','layout','queued',parent='gone')
+
+    def load(**params):
+        return client.get('/api/jobs/overview',params=params).raise_for_status().json()
+
+    initial=load()
+    assert initial['archive']['total']==3 and initial['archive']['items']==[]
+    active=initial['active']
+    assert (active['total'],active['running'],active['queued'])==(4,2,2)
+    assert {job['id'] for job in active['items'][:2]}=={'scan-finished','old-ocr'}
+    assert next(job for job in active['items'] if job['id']=='scan-finished')['summary']['running']==1
+    page=load(active_size=2,active_page=2,include_archive=True,archive_size=2)
+    assert {job['id'] for job in page['active']['items']}=={'other-scan','orphan'}
+    assert len(page['archive']['items'])==2 and page['archive']['pages']==2
+    store.run("UPDATE jobs SET status='done' WHERE parent_id='scan-finished'")
+    result=load(include_archive=True)
+    assert {job['id'] for job in result['archive']['items']}=={'scan-finished','old-cover','failed','cancelled'}
+    assert result['active']['total']==3 and result['active']['running']==1
+    client.post('/api/jobs/failed/retry').raise_for_status()
+    result=load(include_archive=True)
+    assert 'failed' in {job['id'] for job in result['active']['items']}
+    assert result['archive']['total']==3
+
+
+def test_finished_upload_is_archived_and_only_fetched_when_expanded(client):
+    result={'total':2,'processed':2,'added':1,'archives':0,'reused':0,'review':1,
+            'issues':[{'file':'坏文件.pdf','reason':'无法解析'}]}
+    client.post('/api/jobs/uploads',json=result).raise_for_status()
+    closed=client.get('/api/jobs/overview').json()
+    assert closed['active']['total']==0 and closed['archive']['total']==1
+    assert not closed['archive']['items']
+    opened=client.get('/api/jobs/overview?include_archive=true').json()['archive']['items']
+    assert opened[0]['type']=='upload' and opened[0]['batch']['issues']==result['issues']
+    assert client.post('/api/jobs/uploads',json={**result,'processed':1}).status_code==422

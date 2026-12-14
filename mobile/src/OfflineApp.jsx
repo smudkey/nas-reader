@@ -1,3 +1,12 @@
+import PassageSearch,{passageLink} from '@reader/PassageSearch.tsx';
+import SmartShelves from '@reader/SmartShelves.tsx';
+import {localShelves,localPassages} from './local-discovery.mjs';
+import {notify as readerNotice} from '@reader/api.ts';
+import {NotebookWorkspace} from '@reader/NotebookWorkspace.tsx';
+import {OfflineSpace,DownloadQueue} from './OfflineSpace.jsx';
+import {partition} from './offline-db.mjs';
+import {Dialog} from '@reader/components.tsx';
+import {nasDiscovery,nasNotes,openImportTasks} from './offline-client.mjs';
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {BookOpen,Check,ChevronLeft,ChevronRight,Download,Plus,RefreshCw,Search,Sparkles,X} from 'lucide-react';
@@ -9,9 +18,9 @@ import {matchesCatalog} from '@reader/catalogFacets.ts';
 import WishlistPanel from '@reader/WishlistPanel.tsx';
 import NavGlyph from '@reader/NavGlyph.tsx';
 import {reconcileLocalWishes,wishlistAccess} from './mobile-wishlist.mjs';
-import {addNasShelfBooks,androidReadingSpeech,androidVoiceProfiles,cachedBooks,catalog,createNasShelf,dirtyPdfText,downloadBook,offlineActive,openOnlineBook,profile,queueLocalShelfBook,refreshNasShelves,removeNasShelfBooks,readerTransport,readingAwake,readingChrome,removeBook,resolveProgress,saveBookMetadata,saveNasShelfOrder,startLocalReading,syncAfterReading,syncOffline,originalUrl} from './offline-client.mjs';
+import {addNasShelfBooks,androidReadingSpeech,androidVoiceProfiles,cachedBooks,catalog,catalogIndex,catalogCards,createNasShelf,dirtyPdfText,downloadBook,extendCatalog,offlineActive,openOnlineBook,profile,queueLocalShelfBook,refreshNasShelves,removeNasShelfBooks,readerTransport,readingAwake,readingChrome,removeBook,resolveProgress,saveBookMetadata,saveNasShelfOrder,startLocalReading,syncAfterReading,syncOffline,originalUrl} from './offline-client.mjs';
 import {downloadedFor,hasChanges,preferredCopy,sourceVersion} from './offline-state.mjs';
-import {getOriginal} from './offline-db.mjs';
+import {getContent,getOriginal} from './offline-db.mjs';
 import {collection,modePreference} from './local-collection.mjs';
 import {Notes,ShelfDetail,ShelfList,Stats,shelfHref,shelfLinkId} from './LocalSections.jsx';
 import ProductInfo from './ProductInfo.jsx';
@@ -26,6 +35,7 @@ import {invalidateTextPreparation,readerIndexStore,updateTextQueue} from './back
 import {prioritizeOcr,recognizeManually,updateOcrQueue} from './ocr-queue.mjs';
 import MobileNav,{mobileSections} from './MobileNav.jsx';
 import './offline.css';
+import '@reader/libraryDesign.css';
 
 const routeParams=hash=>new URLSearchParams(hash.slice(1).split('?')[0]);
 const queryKey=()=>routeParams(location.hash).get('book')??'';
@@ -36,16 +46,19 @@ const size=bytes=>bytes>=1048576?`${(bytes/1048576).toFixed(1)} MB`:bytes?`${Mat
 const reachableFailure=error=>['network','tls','401','404'].includes(String(error?.code));
 const menus=mobileSections.filter(([value])=>value!=='settings');
 
-function LocalReader({entry,onExit,onRegisterExit}){
+function LocalReader({entry,onExit,onRegisterExit,onBookInfo}){
  const registerExitSave=useCallback(save=>onRegisterExit(entry.key,save),[entry.key,onRegisterExit]);
  const needsFile=['epub','pdf'].includes(entry.version.format);
  const transport=useMemo(()=>readerTransport(entry),[entry.key]);
  const textIndex=useMemo(()=>readerIndexStore(entry.key),[entry.key]);
  const preferPdfPage=useCallback(page=>prioritizeOcr(entry.key,page),[entry.key]);
  const [file,setFile]=useState(()=>originalUrl(entry)),[problem,setProblem]=useState('');
- useEffect(()=>{void startLocalReading(entry.key).catch(()=>{});},[entry.key]);
  useEffect(()=>{
-  if(!needsFile||!entry.local)return;
+  const params=new URLSearchParams(location.hash.split('?')[1]);
+  if(!params.has('hit')&&!params.has('note'))void startLocalReading(entry.key).catch(()=>{});
+ },[entry.key]);
+ useEffect(()=>{
+  if(!needsFile||!entry.local||entry.file?.uri)return;
   let live=true,url;
   getOriginal(entry.key).then(blob=>{
    if(!live)return;
@@ -56,15 +69,19 @@ function LocalReader({entry,onExit,onRegisterExit}){
  },[entry.key,needsFile]);
  if(needsFile&&!file)return <main className="offline-shelf"><button onClick={onExit}>返回本机书库</button><p role="status">{problem||'正在打开本机文件…'}</p></main>;
  const localOcr=entry.version.format==='pdf'&&file?range=>recognizeManually(entry.key,file,range):undefined;
- return <Reader book={{...entry.book,status:entry.state?.status??entry.book.status}}
+ return <Reader returnLabel={new URLSearchParams(location.hash.split('?')[1]).has('note')?'返回笔记':undefined} onBookInfo={onBookInfo} onAcceptPreview={()=>void startLocalReading(entry.key).catch(e=>readerNotice(errorText(e)))} book={{...entry.book,status:entry.state?.status??entry.book.status}}
   versionId={entry.version.id} transport={transport} localFile={file} localOcr={localOcr} offlineKey={entry.key} textIndex={textIndex}
   requestBackgroundOcr={localOcr?preferPdfPage:undefined}
   setNativeFullscreen={offlineActive()?readingChrome:undefined} setNativeKeepScreenOn={offlineActive()?readingAwake:undefined} speakNativeChunk={androidReadingSpeech()} listNativeVoices={androidVoiceProfiles()} registerExitSave={registerExitSave} onExit={onExit} onChange={()=>{}}/>;
 }
 
 function OfflineApp(){
- const [books,setBooks]=useState([]),[loaded,setLoaded]=useState(false),[available,setAvailable]=useState(null);
+ const [records,setBooks]=useState([]),[loaded,setLoaded]=useState(false),[available,setAvailable]=useState(null);
+ const books=useMemo(()=>records.filter(entry=>!entry.released),[records]);
  const [mode,setMode]=useState('local'),[filter,setFilter]=useState(''),[page,setPage]=useState(1),[choice,setChoice]=useState({});
+ const [importChoices,setImportChoices]=useState(false);
+ const [availability,setAvailability]=useState('all'),[batch,setBatch]=useState(null);
+ const stopBatch=useRef(false);
  const [facet,setFacet]=useState(null);
  const [route,setRoute]=useState(()=>location.hash),[busy,setBusy]=useState(''),[toast,setToast]=useState('');
  const params=routeParams(route),key=params.get('book')??'',selectedShelf=params.get('shelf')??'';
@@ -97,7 +114,7 @@ function OfflineApp(){
   setBooks(entries);setData(localData);setConfig(origin);return entries;
  }finally{setLoaded(true);}};
  const notify=msg=>setMessage(msg);
- const viewLocal=()=>{setMode('local');setFilter('');setPage(1);};
+ const viewLocal=()=>{setAvailability('all');setMode('local');setFilter('');setPage(1);};
  const fallback=msg=>{viewLocal();notify(msg);};
  const sync=async(pull=false,exitedKey='')=>{
   if(pull&&(operation.current||queryKey()))return;
@@ -137,6 +154,7 @@ function OfflineApp(){
    if(next)didEnter.current=true;
   };
   const show=()=>{
+   if(partition!==(localStorage.getItem('reader:partition')||'')){location.replace('/index.html#library');location.reload();return;}
    setOnline(navigator.onLine);
    if(document.hidden)return;
    setLibraryView(readLibraryView('list'));
@@ -145,7 +163,7 @@ function OfflineApp(){
    if(modePreference()==='nas'&&!queryKey()&&!operation.current&&!catalogLoading.current&&
       (modeRef.current!=='nas'||Date.now()-lastCatalog.current>15000)){
     catalogLoading.current=true;
-    const load=catalog().then(result=>{
+    const load=catalog(catalogLimit.current).then(result=>{
      lastCatalog.current=Date.now();
      if(modePreference()==='nas'&&navigator.onLine){setAvailable(result);setMode('nas');}
     });
@@ -239,13 +257,14 @@ function OfflineApp(){
  };
  const selectSection=value=>{
   if(value===section){
+   if(route==='#storage')location.hash='library';
    if(selectedShelf)closeShelf();
    if(allReading)closeAllReading();
    if(section==='notes'&&route!=='#notes')location.hash='#notes';
    return;
   }
   setMessage('');
-  location.hash=value;
+  location.hash=value==='notes'&&mode==='nas'?'notes?nas=1':value;
  };
  const readVersion=(book,version,copy,source)=>{
   setDetail(null);
@@ -259,9 +278,25 @@ function OfflineApp(){
   const copied=preferredCopy(downloadedFor(await cachedBooks(),source,book.id),version.id);
   if(copied)setDetail(current=>current?.book.id===book.id&&current.source?.library===source.library?
    {...current,copy:copied,version:copied.version}:current);
-  notify(`《${book.title}》已下载到本机。`);
+  setSyncToast({text:'《'+book.title+'》已下载到本机。'});
  });
- const editScope=detail?.source&&detail.online&&online&&nasReachable!==false?'nas':detail?.copy?'local':null;
+ const downloadGroup=(source,rows,retry=false)=>void action('batch-download',async()=>{
+  if(!retry&&!window.confirm('下载当前结果中尚未保存的 '+rows.length+' 本图书？将依次下载，已下载的会跳过。'))return;
+  stopBatch.current=false;
+  const failed=[];
+  let done=0;
+  const progress=()=>setBatch({done,total:rows.length,source,failed:[...failed],pending:rows.slice(done)});
+  progress();
+  for(const row of rows){
+   if(stopBatch.current)break;
+   try{await downloadBook(row.book,row.version,source);}
+   catch(e){failed.push({...row,reason:errorText(e)});}
+   done++;progress();
+   if(done%5===0)await refresh();
+  }
+  if(!failed.length&&done===rows.length){setBatch(null);setSyncToast({text:done+' 本图书已保存到本机'});}
+ });
+ const editScope=partition&&detail?.source?null:detail?.source&&detail.online&&online&&nasReachable!==false?'nas':detail?.copy?'local':null;
  const saveDetail=async patch=>{
   const remotely=editScope==='nas';
   const input={source:remotely?detail.source:null,book:remotely?detail.book:detail.copy.book,copy:detail.copy};
@@ -302,8 +337,58 @@ function OfflineApp(){
   notify([`已导入 ${added} 本`,existing?`${existing} 本已有本机副本`:'',queued?`${queued} 本已排队加入「${target.shelf.title}」`:'',...failures].filter(Boolean).join(' · '));
   if((added||queued)&&origin)scheduleSync();
  });
- const inProgress=useMemo(()=>section==='library'&&!key?recentReading(books,mode==='nas'?available:undefined,Infinity):[],[books,available,mode,section,key]);
- const conflicts=progressConflicts(books.filter(entry=>key!==entry.key&&!checkingProgress.includes(entry.key)));
+ const catalogLimit=useRef(24),indexCache=useRef(null);
+ const [fetching,setFetching]=useState(false),[queryResult,setQueryResult]=useState(null);
+ const partial=!!available&&available.books.length<available.total;
+ const savedIds=useMemo(()=>{
+  const ids=new Set();
+  for(const entry of books){
+   const target=entry.state?.syncTarget??{origin:entry.origin,library:entry.library,book:entry.book.id};
+   if(available&&target.origin===available.origin&&target.library===available.library)ids.add(target.book);
+  }
+  return ids;
+ },[books,available]);
+ const matchAvailability=book=>availability==='all'||savedIds.has(book.id)===(availability==='saved');
+ const indexedSearch=mode==='nas'&&partial&&!!(filter||facet||allReading||availability!=='all');
+ catalogLimit.current=page*24;
+ const loadIndex=async()=>{
+  if(indexCache.current?.source===available)return indexCache.current.data;
+  const result=await catalogIndex();
+  if(result.library!==available.library||result.origin!==available.origin)throw new Error('书库地址已变化。');
+  indexCache.current={source:available,data:result.books};
+  return result.books;
+ };
+ const queryId=JSON.stringify([allReading,filter,facet,page,availability,availability==='all'?null:[...savedIds]]);
+ const found=queryResult?.source===available&&queryResult.queryId===queryId?queryResult:null;
+ useEffect(()=>{
+  if(!indexedSearch||key||section!=='library')return;
+  let active=true;
+  setFetching(true);
+  const load=async()=>{
+   const index=await loadIndex();
+   if(!active)return;
+   const matches=index.filter(book=>allReading?book.status==='reading':matchAvailability(book)&&matchesCatalog(book,filter,facet));
+   const ids=matches.slice(0,allReading?undefined:page*24).map(item=>item.id);
+   const items=await catalogCards(available,ids);
+   if(active)setQueryResult({queryId,source:available,items,total:matches.length,ids:new Set(index.map(item=>item.id))});
+  };
+  const timer=setTimeout(()=>void load().catch(e=>{if(active)notify(errorText(e));}).finally(()=>{if(active)setFetching(false);}),160);
+  return()=>{active=false;clearTimeout(timer);setFetching(false);};
+ },[indexedSearch,queryId,key,section,available]);
+ const moreBooks=()=>{
+  if(indexedSearch||mode!=='nas'||!partial||page*24<available.books.length){setPage(n=>n+1);return;}
+  void action('more-books',async()=>{
+   const next=await extendCatalog(available);
+   setAvailable(next);setPage(n=>n+1);
+  });
+ };
+ const inProgress=useMemo(()=>{
+  const source=allReading&&found?{...available,books:found.items}:available;
+  return section==='library'&&!key?recentReading(books,mode==='nas'?source:undefined,Infinity):[];
+ },[books,available,mode,section,key,allReading,found]);
+ const pendingSyncBooks=records.filter(entry=>!(partition&&entry.local&&!entry.state?.syncTarget)&&!entry.state?.conflict&&hasChanges(entry.state)&&
+  !(entry.released&&entry.local&&!entry.state?.syncTarget));
+ const conflicts=progressConflicts(records.filter(entry=>key!==entry.key&&!checkingProgress.includes(entry.key)));
  const openProgress=href=>{
   if(location.hash===href)return;
   setProgressError('');
@@ -346,22 +431,52 @@ function OfflineApp(){
  </main>;
  if(progressRoute)return <><ProgressConflictPage entries={conflicts} selected={progressRoute.key} loaded={loaded}
   busy={!!busy} onOpen={openProgress} onReturn={returnFromProgress} onConfirm={confirmProgress} error={progressError}/>{syncNotice}</>;
- if(current)return <><LocalReader key={key} entry={current} onExit={leave} onRegisterExit={registerExitSave}/>{toast&&<div className="toast" role="status">{toast}</div>}{syncNotice}</>;
+ if(current)return <><LocalReader key={key} entry={current} onExit={leave} onBookInfo={()=>{
+   setDetail({book:current.book,version:current.version,copy:current});leave();
+  }} onRegisterExit={registerExitSave}/>{toast&&<div className="toast" role="status">{toast}</div>}{syncNotice}</>;
 
- const local=mode==='local';
- const inCatalog=available?.books.filter(book=>matchesCatalog(book,filter,facet))??[];
+ const local=mode==='local',space=route==='#storage',nasNotebook=new URLSearchParams(route.split('?')[1]).get('nas')==='1';
+ const scope=local?'本机':'NAS';
+ const discoveryKey=local?'phone':available?.origin+'|'+available?.library;
+ const openMatch=async hit=>{
+  if(hit.key){
+   didEnter.current=true;
+   location.hash=readingKey(hit.key)+'?'+passageLink(hit);
+  }else{
+   const copy=downloadedFor(books,available,hit.book).find(item=>sourceVersion(item)===hit.version);
+   if(copy){
+    const row=(await getContent(copy.key))?.sections[hit.section];
+    const line=row?.text.split(/\n+/).filter(Boolean)[hit.paragraph];
+    if(line?.slice(hit.offset,hit.offset+hit.length)===hit.match){
+     didEnter.current=true;location.hash=readingKey(copy.key)+'?'+passageLink(hit);return;
+    }
+   }
+   await openOnlineBook(available,{id:hit.book},{id:hit.version},false,passageLink(hit));
+  }
+ };
+ const smartDetail=book=>{
+  if(local){
+   const copy=books.find(entry=>entry.key===book.localKey);
+   if(copy)setDetail({book:copy.book,version:copy.version,copy});
+   else notify('本机副本已变化，请刷新。');
+   return;
+  }
+  const version=book.versions.find(v=>v.available&&v.id===book.progress?.version_id)??book.versions.find(v=>v.available);
+  const copy=preferredCopy(downloadedFor(books,available,book.id),version?.id);
+  setDetail({book,version:copy?.version??version,copy,source:available,online});
+ };
+ const inCatalog=indexedSearch?found?.items??[]:available?.books.filter(book=>matchAvailability(book)&&matchesCatalog(book,filter,facet))??[];
  const matches=local?books.filter(entry=>matchesCatalog(entry.book,filter,facet)):inCatalog;
- const nasIds=new Set(available?.books.map(book=>book.id)??[]);
+ const nasIds=found?.ids??new Set(available?.books.map(book=>book.id)??[]);
  const otherBooks=local?books:books.filter(entry=>{
   const target=entry.state?.syncTarget??{origin:entry.origin,library:entry.library,book:entry.book.id};
   return conflicts.some(conflict=>conflict.key===entry.key)||target.origin!==available?.origin||target.library!==available?.library||!nasIds.has(target.book);
  });
- const localMatches=local?matches:otherBooks.filter(entry=>matchesCatalog(entry.book,filter,facet));
+ const localMatches=local?matches:availability==='remote'?[]:otherBooks.filter(entry=>matchesCatalog(entry.book,filter,facet));
  const facetBooks=Array.from(new Map([...(local?[]:available?.books??[]),...otherBooks.map(entry=>entry.book)].map(book=>[book.id,book])).values());
  const recent=allReading?inProgress.slice(0,readingPage*24):inProgress.slice(0,3);
  const snapshot=data.nasShelves,shelf=snapshot?.shelves.find(item=>item.id===selectedShelf);
- const sectionTitle=wishOpen?'心愿单':allReading?'在读图书':selectedShelf?shelf?.title??'书单详情':section==='library'?'NAS 书库':section==='notes'?'我的笔记':menus.find(item=>item[0]===section)[1];
- const count=section==='shelves'&&!selectedShelf&&!wishOpen&&snapshot?`${snapshot.shelves.length} 个书单`:'';
+ const sectionTitle=space?'离线空间':wishOpen?'心愿单':allReading?'在读图书':selectedShelf?shelf?.title??'书单详情':section==='library'?(local?(config&&(!online||nasReachable===false)?'本机书库 · 离线':'本机书库'):'NAS 书库'):section==='notes'?'我的笔记':menus.find(item=>item[0]===section)[1];
  const wishSource=wishOpen&&!local?available:null;
  const openWishBook=async id=>{
   if(!wishSource){
@@ -387,9 +502,9 @@ function OfflineApp(){
    :selectedShelf||wishOpen?<button className="offline-shelf-back" aria-label="返回我的书单" title="返回我的书单" onClick={wishOpen?()=>{location.hash='shelves';}:closeShelf}>
     <ChevronLeft size={24} aria-hidden="true"/></button>:<button className="offline-product" aria-label="NAS 书库信息" title="NAS 书库信息" onClick={()=>setProductInfo(true)}>
     <BookOpen size={20} aria-hidden="true"/></button>}
-   <div className={'offline-heading'+(section==='shelves'&&!selectedShelf?' offline-heading-shelves':'')}><h1 tabIndex={-1} ref={heading}>{sectionTitle}</h1>{count&&<p>{count}</p>}</div>
+   <div className={'offline-heading'+(section==='shelves'&&!selectedShelf?' offline-heading-shelves':'')}><h1 tabIndex={-1} ref={heading}>{sectionTitle}</h1></div>
    <div className="offline-lead-actions">
-    {section==='library'&&!allReading&&<button className="offline-tool offline-import" aria-label="导入图书" title="导入图书" disabled={!!busy} onClick={()=>chooseFiles(null)}>
+    {section==='library'&&!space&&!allReading&&<button className="offline-tool offline-import" aria-label="导入图书" title="导入图书" disabled={!!busy} onClick={()=>setImportChoices(true)}>
       <Plus size={23} aria-hidden="true"/></button>}
     {config&&(section==='library'||section==='shelves')&&<button className={'offline-tool'+(busy==='sync'?' is-syncing':'')} aria-label={busy==='sync'?'同步中':'同步 NAS'}
      title="同步 NAS" onClick={()=>void sync(true)} disabled={!!busy}><RefreshCw size={18} aria-hidden="true"/></button>}
@@ -397,8 +512,21 @@ function OfflineApp(){
   </header>
   <MobileNav active={section} onSelect={selectSection}/>
   <ProgressConflictAlert entries={conflicts} onOpen={openProgress}/>
+  {config&&pendingSyncBooks.length>0&&section==='library'&&<details className="sync-attention">
+   <summary>{pendingSyncBooks.length} 本待同步{!online||nasReachable===false?'，已保存到本机':''}</summary>
+   <ul>{pendingSyncBooks.map(entry=><li key={entry.key}>{entry.book.title}</li>)}</ul>
+   <button disabled={!online||!!busy} onClick={()=>void sync(true)}>重新同步</button>
+   <a href="/settings.html#connection">连接设置</a>
+  </details>}
   {message&&<div className="offline-message"><span role="status">{message}</span><button aria-label="关闭提示" onClick={()=>notify('')}><X size={17} aria-hidden="true"/></button></div>}
   {syncNotice}
+  {importChoices&&<Dialog title="添加书籍" className="import-choices" onClose={()=>setImportChoices(false)}>
+   <button className="primary" onClick={()=>{setImportChoices(false);chooseFiles(null);}}>从手机导入文件</button>
+   {partition?<p>普通读者导入的文件只保存在本机。</p>:config?<button disabled={!online} onClick={()=>{setImportChoices(false);void action('tasks',()=>openImportTasks(config));}}>扫描 NAS 目录与查看进度</button>:<a href="/settings.html#connection">连接 NAS</a>}
+   <a href="/settings.html#catalog">目录与导入设置</a>
+  </Dialog>}
+  {batch&&<DownloadQueue batch={batch} running={busy==='batch-download'} stop={()=>{stopBatch.current=true;}} close={()=>setBatch(null)} retry={rows=>downloadGroup(batch.source,rows,true)}/>}
+  {space&&<OfflineSpace books={books} busy={busy} onManage={setContext}/>}
   {productInfo&&<ProductInfo origin={config} onClose={()=>setProductInfo(false)}/>}
   {detail&&<BookDetails {...detail} ocrActive={!!detail.copy&&ocrWorking===detail.copy.key} editScope={editScope} onSave={saveDetail} onClose={()=>setDetail(null)}
    onFacet={browseFacet}
@@ -407,9 +535,15 @@ function OfflineApp(){
     ()=>downloadToPhone(detail.book,detail.version,detail.source):undefined}
    onRead={detail.copy||detail.version?.available&&detail.source&&online&&nasReachable!==false?
     ()=>readVersion(detail.book,detail.version,detail.copy,detail.source):undefined}/>}
-  {context&&<BookActions entry={context} onClose={()=>setContext(null)} onRemove={()=>{
-   if(!window.confirm(context.local?'移除 App 内的这本书及其本机记录？手机原文件和 NAS 上的书仍保留。':'移除这本书的本机副本？NAS 原书不会删除。'))return;
-   setContext(null);void action('remove',()=>removeBook(context));
+  {context&&<BookActions entry={context} onClose={()=>setContext(null)} onRemove={erase=>{
+   const prompt=erase?'永久删除《'+context.book.title+'》的本机副本、笔记、进度、统计和本机书单关联？此操作无法撤销。手机原文件和 NAS 数据不会删除。':
+    '仅释放《'+context.book.title+'》的离线文件和排版缓存，保留笔记、进度、统计和书单。'+
+    (context.local?'请确保手机原文件仍可用，重新导入同一文件即可恢复阅读。':'重新下载同一版本即可恢复阅读。');
+   if(!window.confirm(prompt))return;
+   setContext(null);void action('remove',async()=>{
+    try{await removeBook(context,erase);}catch(error){await refresh();throw error;}
+    notify(erase?'已删除本机副本和记录。':'已释放离线文件，阅读记录已保留。');
+   });
   }}/>}
   {newShelf&&<NewShelf onClose={()=>setNewShelf(false)} onSave={async name=>{
    const created=await createNasShelf(name,data.nasShelves);
@@ -417,7 +551,7 @@ function OfflineApp(){
   }}/>}
   {shelfEditor&&<AddShelfBooks {...shelfEditor} books={books} online={online&&nasReachable!==false}
    onClose={()=>setShelfEditor(null)}
-   onFiles={()=>{chooseFiles(shelfEditor);setShelfEditor(null);}}
+   onFiles={partition?undefined:()=>{chooseFiles(shelfEditor);setShelfEditor(null);}}
    onSave={async(mode,ids)=>{
     if(mode==='nas'){await addNasShelfBooks(shelfEditor.source,shelfEditor.shelf,ids);await refresh();}
     else{
@@ -426,8 +560,9 @@ function OfflineApp(){
     }
    }}/>}
   {section==='shelves'&&!selectedShelf&&!wishOpen&&<>
-   <div className="offline-wishlist-entry"><a href="#wishlist"><NavGlyph icon={Sparkles} tone="wish"/>心愿单<ChevronRight size={17} aria-hidden="true"/></a></div>
    <ShelfList snapshot={snapshot} busy={busy} connected={!!config} online={online&&nasReachable!==false} onOpen={openShelf} onCreate={()=>setNewShelf(true)}/>
+   <div className="offline-wishlist-entry"><a href="#wishlist"><NavGlyph icon={Sparkles} tone="wish"/>心愿单<ChevronRight size={17} aria-hidden="true"/></a></div>
+   <SmartShelves key={discoveryKey} scope={scope} send={command=>local?localShelves(books,command):nasDiscovery(available,'smart-shelves',command)} onBook={smartDetail}/>
   </>}
   {wishOpen&&<WishlistPanel key={wishSource?.library??'phone'} scope={wishSource?'NAS 心愿单':'本机心愿单'}
    {...wishlistAccess(wishSource,books)} poll={!!wishSource} refreshKey={wishSource?undefined:books} onOpen={id=>void openWishBook(id)}/>}
@@ -440,34 +575,56 @@ function OfflineApp(){
     notify(ids.length===1?'已从此书单移出':'已从此书单移出 '+ids.length+' 项');
    })}
    onDetails={(book,version,copy,source,online)=>setDetail({book,version:copy?.version??version,copy,source,online})}
-   onDownload={downloadToPhone}/>}
-  {section==='notes'&&<Notes books={books} readingKey={readingKey} hash={route} loading={!loaded}/>}
-  {section==='stats'&&<Stats books={books} rows={data.stats}/>}
-  {section==='library'&&<>
-  {recent.length>0&&(allReading||!facet)&&<section className={'offline-recent'+(allReading?' offline-reading-list':'')} aria-labelledby="offline-recent-title">
+   onDownload={downloadToPhone} onBatch={downloadGroup}/>}
+  {section==='notes'&&<>
+   <div className="stats-source" role="group" aria-label="笔记来源">
+    <button aria-pressed={!nasNotebook} onClick={()=>{location.hash='notes';}}>本机笔记</button>
+    <button aria-pressed={nasNotebook} disabled={!config||!online||nasReachable===false} onClick={()=>{location.hash='notes?nas=1';}}>NAS 笔记</button>
+   </div>
+   {nasNotebook?<NotebookWorkspace phone hash={route} load={nasNotes} actions={n=>n.readable&&<button disabled={!!busy||!online} onClick={()=>void action('note',()=>openOnlineBook(n.source,{id:n.book_id},{id:n.readable},false,'note='+n.id))}>查看 NAS 原文</button>}/>:
+    <Notes refresh={refresh} books={records} readingKey={readingKey} hash={route} loading={!loaded}/>}
+  </>}
+  {section==='stats'&&<Stats books={records} rows={data.stats} connected={!!config&&online&&nasReachable!==false}/>}
+  {section==='library'&&!space&&<>
+  {recent.length>0&&(allReading||!facet&&!filter&&(local||availability==='all'))&&<section className={'offline-recent'+(allReading?' offline-reading-list':'')} aria-labelledby="offline-recent-title">
    <div className="offline-recent-heading"><h2 id="offline-recent-title">{allReading?`全部在读 ${inProgress.length} 本`:'最近阅读'}</h2>
-    {!allReading&&<button className="offline-more" onClick={openAllReading}>更多<ChevronRight size={16} aria-hidden="true"/></button>}</div>
+    {!allReading&&<button className="offline-more" onClick={openAllReading}>全部在读<ChevronRight size={16} aria-hidden="true"/></button>}</div>
    <ul>{recent.map(row=>{
     const progress=readingSummary(row.remote??row.book,row.copy?.state);
     return <li key={row.copy?.key??row.book.id}>
      <BookTitle book={row.remote??row.book} copy={row.copy} source={row.source} subtitle={progress.percent==null?'在读':progress.percent+'%'}
       onDetail={()=>setDetail({...row,book:row.remote??row.book,online})}/>
-     <button className="offline-read" onClick={()=>readVersion(row.remote??row.book,row.version,row.copy,row.source)} disabled={!!busy&&!row.copy}>继续阅读</button>
+     <button className="offline-read" onClick={()=>readVersion(row.remote??row.book,row.version,row.copy,row.source)} disabled={!!busy&&!row.copy}><BookOpen size={15} aria-hidden="true"/>继续阅读</button>
     </li>;
    })}</ul>
    {allReading&&inProgress.length>recent.length&&<button className="offline-more" onClick={()=>setReadingPage(value=>value+1)}>查看更多在读图书</button>}
   </section>}
   {allReading&&!recent.length&&<p className="offline-empty">暂无在读图书。</p>}
   {!allReading&&<section className="offline-collection" aria-labelledby="offline-collection-heading" data-view={libraryView}>
-   <h2 className="offline-list-heading" id="offline-collection-heading">{filter||facet?'筛选结果':local?'全部图书':'NAS 全部图书'} <span>{filter||facet?matches.length+(local?0:localMatches.length):local?books.length:available?.books.length??0} 本</span></h2>
-  {loaded&&!books.length&&local&&<div className="offline-empty"><BookOpen size={29} aria-hidden="true"/>
+   <h2 className="offline-list-heading" id="offline-collection-heading">{filter||facet||!local&&availability!=='all'?'筛选结果':local?'全部图书':'NAS 全部图书'} <span>{filter||facet||!local&&availability!=='all'?(indexedSearch?found?.total??0:matches.length)+(local?0:localMatches.length):local?books.length:available?.total??0} 本</span></h2>
+  {!local&&<div className="pro-switch" role="group" aria-label="下载状态">{[['all','全部'],['saved','已下载'],['remote','未下载']].map(([id,label])=><button key={id} aria-pressed={availability===id} onClick={()=>{setPage(1);setAvailability(id);}}>{label}</button>)}</div>}
+  {local&&records.length>books.length&&<details className="offline-panel">
+   <summary>已保留阅读记录 · {records.length-books.length} 本</summary>
+   {records.filter(entry=>entry.released).map(entry=><p key={entry.key}>
+    <button className="text-button" onClick={()=>setContext(entry)}>{entry.book.title}</button>
+    {entry.local?' · 重新导入同一原件':' · 从 NAS 重新下载'}
+   </p>)}
+  </details>}
+  {loaded&&!records.length&&local&&<div className="offline-empty"><BookOpen size={29} aria-hidden="true"/>
    <h2>把第一本书放进书库</h2><p>从手机文件导入 PDF、EPUB、TXT 或 Markdown，导入后即可离线阅读。</p></div>}
   {(!local||books.length>0)&&<div className="offline-catalog-controls">
-   <label className="offline-search"><Search size={16} aria-hidden="true"/>
-    <input aria-label="搜索图书" placeholder="搜索书名、作者或 ISBN" value={filter} onChange={event=>{setFilter(event.target.value);setPage(1);}}/></label>
-   <CatalogFacetControl books={facetBooks} facet={facet} onPick={chooseFacet}/>
+   <div className="offline-search"><Search size={16} aria-hidden="true"/>
+    <input aria-label="搜索图书" placeholder="书名、作者、ISBN 或格式" value={filter} onChange={event=>{setFilter(event.target.value);setPage(1);}}/>
+    <PassageSearch key={discoveryKey} initial={filter} scope={scope} onOpen={openMatch}
+     search={(query,after,signal)=>local?localPassages(books,query,after,signal):nasDiscovery(available,'search/text',{query,after})}/>
+   </div>
+   <CatalogFacetControl books={facetBooks} loadBooks={!local&&partial?async()=>{
+    const index=await loadIndex(),ids=new Set(index.map(item=>item.id));
+    return [...index,...otherBooks.map(entry=>entry.book).filter(book=>!ids.has(book.id))];
+   }:undefined} facet={facet} onPick={chooseFacet}/>
   </div>}
-  {loaded&&(!local||books.length>0)&&!matches.length&&!localMatches.length&&<p className="offline-empty">没有找到符合条件的图书。</p>}
+  {fetching&&<p role="status">正在核对全部图书…</p>}
+  {loaded&&!fetching&&(!local||books.length>0)&&!matches.length&&!localMatches.length&&<p className="offline-empty">没有找到符合条件的图书。</p>}
   {!local&&<ul className="offline-books" aria-label="NAS 全部图书">
    {matches.slice(0,page*24).map(book=>{
     const version=book.versions.find(v=>v.id===choice[book.id])||book.versions.find(v=>v.id===book.progress?.version_id)||book.versions[0];
@@ -496,7 +653,7 @@ function OfflineApp(){
    {localMatches.slice(0,page*24).map(entry=>{
     const state=entry.state;
     const subtitle=[entry.version.format.toUpperCase(),size(entry.file?.bytes??entry.bytes),entry.local?'手机导入':'',
-     conflicts.some(item=>item.key===entry.key)?'待选择进度':config&&hasChanges(state)?'待同步':'',
+     conflicts.some(item=>item.key===entry.key)?'待选择进度':config&&hasChanges(state)&&!(partition&&entry.local&&!state.syncTarget)?'待同步':'',
      state?.status==='finished'?'已读完':state?.status==='reading'||state?.openedAt?'在读 · '+where(state.position):'',
      ocrWorking===entry.key?'正在识别文字':''].filter(Boolean).join(' · ');
     return <li key={entry.key} className="offline-item">
@@ -508,7 +665,7 @@ function OfflineApp(){
      </div>
     </li>;
    })}</ul>
-  {(matches.length>page*24||localMatches.length>page*24)&&<button onClick={()=>setPage(value=>value+1)}>查看更多</button>}
+  {(matches.length>page*24||localMatches.length>page*24||!local&&partial&&(!indexedSearch||(found?.total??0)>page*24))&&<button disabled={!!busy} onClick={moreBooks}>查看更多</button>}
   </section>}
   </>}
  </main>;

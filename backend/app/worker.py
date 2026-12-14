@@ -1,12 +1,13 @@
 import os,time,subprocess,shutil,threading,json,logging
 from pathlib import Path
 from .storage import Store,now
-from .library import extract,version_file
+from .library import version_file
+from .ocr_batches import process_batch, recover, take_job
 
-def process_one(store,roots):
+def process_one(store,roots,only_reading=False):
     with store.db() as d:
         d.execute('BEGIN IMMEDIATE')
-        row=d.execute("SELECT * FROM jobs WHERE status='queued' ORDER BY created LIMIT 1").fetchone()
+        row=take_job(d,only_reading)
         if not row:return False
         job=dict(row);d.execute("UPDATE jobs SET status='running',updated=? WHERE id=?",(now(),job['id']))
     jid=job['id']
@@ -38,37 +39,9 @@ def process_one(store,roots):
             if not cancelled():
                 store.run('INSERT OR REPLACE INTO layouts VALUES(?,?,?)',(version['id'],layout_source_key(version),json.dumps(layout,ensure_ascii=False)))
         elif job['type']=='ocr':
-            from .pdf_text_sync import fill_missing_pages, missing_page_ranges
-            version=store.one('SELECT * FROM versions WHERE id=?',(job['version_id'],))
-            first=job['start_page'] or 1;last=job['end_page'] or version['pages']
-            source=version_file(store,version,roots)
-            ranges=missing_page_ranges(store.rows('SELECT n,text FROM pages WHERE version_id=?',(version['id'],)),first,last)
-            if not ranges:
-                store.run("UPDATE jobs SET progress=total,status='done',updated=? WHERE id=?",(now(),jid))
-                return True
-            exe=shutil.which('ocrmypdf')
-            if not exe:raise RuntimeError('文字识别引擎尚未安装；请启动包含 OCRmyPDF 的 worker 容器')
-            target=store.root/'derived'/(version['id']+'-'+jid+'.pdf')
-            missing=','.join(str(a) if a==b else f'{a}-{b}' for a,b in ranges)
-            command=[exe,'--skip-text','--output-type','pdf','--jobs','1','-l',os.getenv('OCR_LANGUAGES','chi_sim+eng'),'--pages',missing,str(source),str(target)]
-            log=store.root/'derived'/(jid+'.log')
-            with log.open('w',encoding='utf-8') as f:
-                proc=subprocess.Popen(command,stdout=f,stderr=subprocess.STDOUT)
-                while proc.poll() is None:
-                    if cancelled():proc.terminate();proc.wait(timeout=15);break
-                    time.sleep(.5)
-            if cancelled():
-                target.unlink(missing_ok=True)
-            elif proc.returncode!=0:raise RuntimeError(log.read_text(encoding='utf-8',errors='replace')[-1600:])
-            else:
-                _,sections=extract(target,'pdf')
-                with store.db() as d:
-                    d.execute('BEGIN IMMEDIATE')
-                    fill_missing_pages(d,version['id'],((s['n']+1,s['title'],s['text']) for s in sections if first<=s['n']+1<=last))
-                    d.execute('UPDATE versions SET derived=?,error=\'\' WHERE id=?',(str(target),version['id']))
-                    d.execute('UPDATE jobs SET progress=total WHERE id=?',(jid,))
-                from .structure import queue_layout
-                queue_layout(store,version,refresh=True)
+            process_batch(store,roots,job,cancelled)
+            if cancelled():store.run("UPDATE jobs SET status='cancelled',updated=? WHERE id=?",(now(),jid))
+            return True
         else:raise ValueError('任务类型无效')
         store.run('UPDATE jobs SET status=?,updated=? WHERE id=?',('cancelled' if cancelled() else 'done',now(),jid))
     except Exception as e:store.run('UPDATE jobs SET status=?,detail=?,updated=? WHERE id=?',('cancelled' if cancelled() else 'failed','' if cancelled() else str(e)[:2000],now(),jid))
@@ -76,8 +49,16 @@ def process_one(store,roots):
 
 def loop(store,roots,stop):
     from .covers import backfill_one
-    next_cover=0
+    from .discovery import index_batch
+    from .maintenance import schedule_due
+    next_cover=next_index=next_schedule=0
     while not stop.is_set():
+        if time.monotonic()>=next_schedule:
+            try:
+                schedule_due(store)
+            except Exception:
+                logging.getLogger(__name__).exception('Scheduled scan could not be queued')
+            next_schedule=time.monotonic()+15
         if not process_one(store,roots):
             if not stop.is_set() and time.monotonic()>=next_cover:
                 try:generated=backfill_one(store,roots)
@@ -85,9 +66,18 @@ def loop(store,roots,stop):
                     logging.getLogger(__name__).exception('Cover backfill failed')
                     generated=False
                 next_cover=time.monotonic()+(1 if generated else 5)
+            if not stop.is_set() and time.monotonic()>=next_index:
+                try:
+                    if index_batch(store):
+                        stop.wait(.25)
+                        continue
+                    next_index=time.monotonic()+5
+                except Exception:
+                    logging.getLogger(__name__).exception('Could not update the passage index')
+                    next_index=time.monotonic()+60
             stop.wait(1)
 
 if __name__=='__main__':
     store=Store(os.getenv('DATA_DIR','./data'));roots=[Path(p).resolve() for p in os.getenv('LIBRARY_DIRS','/library').split(os.pathsep) if p]
-    store.run("UPDATE jobs SET status='failed',detail='Worker 中断，请重试' WHERE status='running'")
+    recover(store)
     loop(store,roots,threading.Event())

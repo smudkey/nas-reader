@@ -1,0 +1,51 @@
+.directory-path{overflow-wrap:anywhere;white-space:pre-wrap;user-select:text}
+.settings-directory .settings-item-copy h4{overflow-wrap:anywhere}
+dialog.directory-picker{padding:0;width:min(580px,94vw);max-height:90dvh;border:0;color:#17263a;overscroll-behavior:contain}
+dialog.directory-picker[open]{display:flex;flex-direction:column}
+.directory-picker>header,.directory-picker>footer{display:flex;align-items:center;gap:12px;flex:none;padding:12px 24px;margin:0;border-bottom:1px solid #e1e8f1}
+.directory-picker>header h2{font-size:20px;margin:0}
+.directory-picker>header button{min-height:44px;min-width:44px;margin-right:-10px}
+.directory-picker>footer{justify-content:flex-end;border-top:1px solid #e1e8f1;border-bottom:0;padding-block:14px}
+.directory-picker>footer button{font-size:14px;font-weight:600;min-height:44px;border-color:#c9d5e5}
+.directory-picker>footer .primary{padding-inline:24px;background:#2454be;border-color:transparent;color:white}
+.directory-picker>footer .primary:disabled{background:#e4eaf2;opacity:1;color:#556c86}
+.directory-picker .dp-scroll{overflow:auto;overscroll-behavior:contain;min-height:0;padding:6px 24px 14px;font-size:14px}
+.dp-tools{display:flex;align-items:center;gap:12px}
+.dp-tools button{padding:4px 0;min-height:44px;border:none;color:#2454be;background:none;font-size:14px}
+.dp-tools button:last-child{margin-left:auto}
+.dp-tools button:first-child:disabled{opacity:1;color:#536980}
+.dp-browser{border-radius:10px;border:1px solid #dae4f0;overflow:hidden}
+.dp-location{display:flex;align-items:center;gap:11px;padding:14px;background:#f5f8fc}
+.dp-location[data-selected=true]{background:#edf4ff;color:#153d80}
+.dp-location small{display:block;font-weight:500;color:#52647a;font-size:12px;margin-bottom:4px}
+.dp-location strong{display:block;font-size:15px;line-height:1.55}
+.dp-location>div,.dp-entries .folder-row span{min-width:0}
+.dp-location>svg,.dp-entries svg{flex:none;color:#3068c6}
+.dp-entries{max-height:min(30dvh,230px);overflow:auto}
+.dp-entries .folder-row{display:flex;align-items:center;padding:11px 14px;text-align:left;width:100%;margin:0;gap:10px;min-height:48px;border:none;border-radius:0;border-top:1px solid #e6edf7;background:white}
+.dp-entries .folder-row svg:first-child{color:#b76a09;fill:#ffedc5}
+.dp-entries .folder-row svg:last-child{color:#627994}
+.dp-entries .folder-row small{white-space:nowrap;color:#146854}
+.dp-entries .folder-row:hover{background:#f5f8fc}
+.dp-entries .folder-row:focus-visible{outline-offset:-3px}
+.dp-browser p,.dp-tip,.dp-help,.dp-manual small{font-size:13px;color:#536580;line-height:1.6}
+.dp-browser p{margin:0;padding:14px}
+.dp-tip{margin:12px 0 0}
+.dp-help{margin-top:4px}
+.dp-help summary{cursor:pointer;color:#365a82;padding:10px 0;min-height:40px}
+.dp-name{display:grid;gap:8px;margin:18px 0 5px;font-size:14px;font-weight:600}
+.dp-name input,.dp-manual input{font-weight:400;font-size:15px;min-width:0;width:100%;border-color:#b6c7dc}
+.directory-picker .dp-check{display:flex;align-items:center;flex-direction:row;gap:9px;min-height:44px;cursor:pointer;font-size:14px}
+.dp-check input[type=checkbox]{width:18px;height:18px;min-height:0;margin:0;accent-color:#2454be}
+.directory-picker form.dp-manual{gap:8px;padding-top:8px}
+.dp-manual>div{display:flex;gap:8px}
+.dp-manual button{flex:none;padding-inline:12px;color:#2454be}
+@media(max-width:600px){
+ dialog.directory-picker{width:calc(100vw - 24px);max-width:none;max-height:calc(100dvh - 32px - env(safe-area-inset-top) - env(safe-area-inset-bottom))}
+ .directory-picker>header,.directory-picker>footer,.directory-picker .dp-scroll{padding-inline:16px}
+ .directory-picker>header{padding-block:7px}
+ .directory-picker>header h2{font-size:18px}
+ .directory-picker>footer .primary{flex:1}
+ .dp-name input,.dp-manual input{font-size:16px}
+ .dp-help summary{min-height:44px}
+}

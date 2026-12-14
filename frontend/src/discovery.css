@@ -1,0 +1,92 @@
+.library-search-box>input,.offline-search>input{min-width:0;flex:1}
+.library-search-box .open-passages,.offline-search .open-passages{
+ flex:none;display:inline-flex;align-items:center;gap:5px;min-height:44px;padding:0 5px 0 11px;
+ border:0;border-radius:0;background:transparent;color:#2054bc;white-space:nowrap;font-weight:600;font-size:14px
+}
+.open-passages:before{content:'';height:18px;width:1px;background:#cfdbe8;margin-right:6px}
+dialog.discovery-dialog{
+ width:min(620px,94vw);max-width:94vw;max-height:86dvh;overflow:auto;overscroll-behavior:contain;
+ padding:22px 24px;border:1px solid #dbe4ed;border-radius:16px;background:white;color:#16283b;
+ text-align:left;line-height:1.55;font-size:15px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums
+}
+.discovery-dialog>header,.smart-shelves>header,.review-goal,.review-date{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.discovery-dialog>header{margin:0 0 14px}
+.discovery-dialog>header h2,.smart-shelves>header h2{font-size:19px;line-height:1.4;margin:0;min-width:0}
+.discovery-dialog>header button{flex:none}
+.discovery-dialog button,.smart-shelves button,.report-actions button{min-height:44px}
+.discovery-dialog .discovery-caption,.smart-shelves .discovery-caption{margin:6px 0 13px;color:#52657d;font-size:13px;line-height:1.65}
+.discovery-dialog form.passage-form,.discovery-dialog .goal-form{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;align-items:end}
+.discovery-dialog :is(input:not([type=checkbox]),select,textarea){width:100%;min-width:0;min-height:44px;border:1px solid #c9d6e4;padding:9px 10px;border-radius:8px;background:white;color:#16283b;font:inherit}
+.passage-list,.review-ranking{padding:0;list-style:none;margin:10px 0}
+.passage-list li button,button.smart-row{
+ background:transparent;width:100%;display:grid;gap:4px 12px;text-align:left;align-items:center;
+ grid-template-columns:minmax(0,1fr) auto;border:0;border-top:1px solid #e2e9f0;
+ border-radius:0;color:#16283b;white-space:normal;padding:14px 4px;overflow-wrap:anywhere
+}
+.passage-list li button{grid-template-columns:minmax(0,1fr) auto auto}
+.passage-list li button>span{grid-column:1/3;line-height:1.7;font-size:14px;color:#364b62}
+.passage-list button>svg{grid-column:3;grid-row:1/3}
+.passage-list mark{color:#613d0a;background:#ffe59c;border-radius:3px}
+.smart-row small,.passage-list small,.rule-form small,.review-summary small{font-size:13px;color:#556880;font-weight:400}
+.smart-row span{display:grid;gap:3px}
+.smart-row>svg,.passage-list button>svg{color:#73869b}
+.smart-shelves{margin:12px 0 22px;min-width:0}
+.smart-shelves>header h2,.smart-shelves>header button,.smart-presets button,.review-open,.review-export{display:inline-flex;align-items:center;justify-content:center;gap:7px}
+.smart-shelves h2 svg,.smart-presets svg{color:#2054bc}
+.smart-presets{display:grid;gap:10px;grid-template-columns:repeat(3,minmax(0,1fr));margin-bottom:8px}
+.smart-presets button{background:#f4f7fb;border:1px solid #dbe4ed;color:#1e3b58;font-weight:600;padding:10px 4px;border-radius:9px}
+.smart-presets button:nth-child(2) svg{color:#bb485b}
+.smart-presets button:nth-child(3) svg{color:#117267}
+.smart-actions,.report-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.smart-actions{margin-block:10px}
+.smart-actions button:last-child.text-button{color:#ad3535;margin-left:auto}
+.discovery-dialog .rule-form,.rule-form label,.goal-form label{display:grid;gap:7px;min-width:0}
+.discovery-dialog .rule-form{gap:16px}
+.rule-form>div{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.rule-form label.rule-check{display:flex;flex-direction:row;align-items:center;min-height:44px}
+.rule-check input[type=checkbox]{width:18px;height:18px;accent-color:#2054bc;margin:0}
+button.review-open,.review-content button.review-export{font-weight:600;min-height:44px;color:#2054bc;background:#edf4ff;border:1px solid #d6e5fa}
+.nas-mobile-report .review-open,.offline-stats .review-open,.review-content .review-export{width:100%;margin:0 0 12px}
+.review-switch{display:grid;grid-template-columns:repeat(3,1fr);background:#f0f4f8;border-radius:10px;padding:3px}
+.review-switch button{border:0;background:transparent;color:#52657d;font-weight:600}
+.review-switch button[aria-pressed=true]{background:white;color:#2054bc;box-shadow:0 1px 4px #233e5d21}
+.review-date{margin:9px 0;font-size:14px;font-weight:600}
+.review-date button{width:44px;border:0;background:transparent;padding:0}
+.review-summary{background:#f1f6fc;padding:18px;border-radius:12px;color:#374e6a}
+.review-summary>strong{display:block;font-size:29px;line-height:1.35;color:#173f78;margin:3px 0}
+.review-summary dl{display:flex;margin:16px 0 0;padding-top:14px;border-top:1px solid #d9e4f1;gap:6px}
+.review-summary dl>div{flex:1}
+.review-summary dt{font-size:13px}
+.review-summary dd{margin:4px 0 0;font-size:16px;font-weight:650;color:#16283b}
+.review-goal{margin-top:12px}
+.review-content progress{width:100%;accent-color:#117267;height:12px}
+.review-achieved{display:flex;flex-wrap:wrap;column-gap:16px}
+.goal-today{display:grid;align-items:center;grid-template-columns:1fr auto;gap:10px;font-size:13px;color:#117267}
+.review-content h3{font-size:16px;margin:20px 0 6px}
+.review-ranking li{display:grid;align-items:baseline;grid-template-columns:20px 1fr auto;gap:6px;padding:9px 0;border-top:1px solid #e2e9f0;font-size:14px}
+.review-ranking span{color:#556880}
+.review-content .review-ranking{margin-bottom:12px}
+dialog.discovery-dialog:has(.review-content){max-height:92dvh}
+@media(max-width:420px){
+ .library .library-search-box{padding-inline:8px;gap:5px}
+ .library .library-search-box .open-passages,.offline-search .open-passages{padding-inline:0;gap:3px}
+ .library .library-search-box>input{padding-inline:0}
+ .library .library-search-box>input::placeholder,.offline-search>input::placeholder{font-size:13px}
+}
+.review-ranking li>span:first-child{color:#2054bc;font-weight:650}
+@media (hover:hover){
+ .passage-list li button:hover,button.smart-row:hover,.smart-presets button:hover,.open-passages:hover{background:#edf4ff}
+}
+@media(max-width:540px){
+ dialog.discovery-dialog{padding:14px;max-height:90dvh;font-size:14px}
+ .discovery-dialog>header{margin-bottom:10px}
+ .discovery-dialog :is(input:not([type=checkbox]),select,textarea){font-size:16px}
+ .smart-presets{gap:6px}
+ .smart-presets button{flex-direction:column;font-size:13px;gap:5px}
+ .review-summary{padding:13px 10px}
+ .review-summary dt,.review-summary small{font-size:12px}
+ .review-summary dd{font-size:14px}
+ .report-actions{gap:5px}
+ .report-actions button,.smart-actions button{padding-inline:8px;font-size:13px}
+ .review-date{font-size:13px;gap:0}
+}

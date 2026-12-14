@@ -1,6 +1,11 @@
 import {useMemo,useState} from 'react';
-import {BarChart3,BookMarked,BookOpen,ChevronDown,ChevronRight,ChevronUp,Download,Ellipsis,ListOrdered,Minus,Plus,Search} from 'lucide-react';
-import {askConfirm} from '@reader/api.ts';
+import {BarChart3,BookMarked,BookOpen,ChevronDown,ChevronRight,ChevronUp,Download,Ellipsis,Minus,Plus,Search} from 'lucide-react';
+import {askConfirm,notify} from '@reader/api.ts';
+import {Dialog} from '@reader/components.tsx';
+import {notesMarkdown} from '@reader/noteBooks.ts';
+import Statistics from '@reader/Statistics.tsx';
+import ReadingReview from '@reader/ReadingReview.tsx';
+import {readerTransport,nasStatistics} from './offline-client.mjs';
 import NoteLibrary from '@reader/NoteLibrary.tsx';
 import NavGlyph from '@reader/NavGlyph.tsx';
 import {visibleNotes} from './offline-state.mjs';
@@ -21,13 +26,21 @@ export function ShelfList({snapshot,busy,connected,online,onOpen,onCreate}){
  if(!snapshot?.shelves.length)return <div className="offline-empty"><BookMarked size={27} aria-hidden="true"/><h2>{snapshot?'还没有书单':'尚未同步 NAS 书单'}</h2>
   <p>{snapshot?(online?'新建一份书单，把想一起读的书放进去。':'连接 NAS 后即可新建书单。'):connected?'连接 NAS 后，点右上角同步即可查看。':'在设置中连接 NAS 后，书单会自动同步到手机。'}</p>
   {!connected?<a href="/settings.html">前往设置</a>:online&&<button className="offline-primary" disabled={!!busy} onClick={onCreate}><Plus size={16} aria-hidden="true"/>新建书单</button>}</div>;
+ const byId=new Map(snapshot.books.map(book=>[book.id,book]));
+ const description=shelf=>{
+  const rows=shelf.books.map(id=>byId.get(id)).filter(Boolean);
+  const reading=rows.filter(b=>b.status==='reading');
+  const recent=reading.filter(b=>b.progress?.updated).sort((a,b)=>b.progress.updated.localeCompare(a.progress.updated))[0];
+  return <><small>{shelf.books.length} 本 · 在读 {reading.length} · 已读 {rows.filter(b=>b.status==='finished').length}</small>
+   {recent&&<small>接着读《{recent.title}》</small>}</>;
+ };
  const visible=snapshot.shelves.filter(shelf=>shelf.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
  return <section className="offline-shelf-index" aria-label="自建书单">
   <div className="offline-shelf-index-tools">
-   <span>{snapshot.shelves.length} 份{online?'书单':'已同步书单'}</span>
+   <span>{snapshot.shelves.length} 份 NAS 书单{!online?' · 上次同步':''}</span>
    {online&&<button disabled={!!busy} onClick={onCreate}><Plus size={16} aria-hidden="true"/>新建书单</button>}
   </div>
-  <label className="offline-search offline-shelf-search"><Search size={16} aria-hidden="true"/><input type="search" aria-label="搜索书单" placeholder="搜索书单名称" value={query} onChange={event=>setQuery(event.target.value)}/></label>
+  {(snapshot.shelves.length>3||query)&&<label className="offline-search offline-shelf-search"><Search size={16} aria-hidden="true"/><input type="search" aria-label="搜索书单" placeholder="搜索书单名称" value={query} onChange={event=>setQuery(event.target.value)}/></label>}
   {visible.length===0&&<p className="offline-empty">没有找到对应书单。</p>}
   <ul className="offline-shelf-directory">{visible.map(shelf=><li key={shelf.id}>
    <a id={shelfLinkId(shelf.id)} href={shelfHref(shelf.id)} onClick={event=>{
@@ -35,7 +48,7 @@ export function ShelfList({snapshot,busy,connected,online,onOpen,onCreate}){
     event.preventDefault();onOpen(shelfHref(shelf.id));
    }}>
     <span className="offline-shelf-symbol"><NavGlyph icon={BookMarked} tone="shelves"/></span>
-    <span className="offline-shelf-index-copy"><strong>{shelf.title}</strong><small>{shelf.books.length} 本</small></span>
+    <span className="offline-shelf-index-copy"><strong>{shelf.title}</strong>{description(shelf)}</span>
     <ChevronRight className="offline-shelf-chevron" size={18} aria-hidden="true"/>
    </a>
   </li>)}</ul>
@@ -43,9 +56,10 @@ export function ShelfList({snapshot,busy,connected,online,onOpen,onCreate}){
 }
 
 const shelfFilters=[['all','全部'],['reading','在读'],['to_read','待读'],['finished','已读'],['unavailable','不可用']];
-export function ShelfDetail({snapshot,shelf,books,busy,online,onRead,onDetails,onDownload,onMove,onAdd,onRemove}){
+export function ShelfDetail({snapshot,shelf,books,busy,online,onRead,onDetails,onDownload,onBatch,onMove,onAdd,onRemove}){
  const [mode,setMode]=useState('read'),[query,setQuery]=useState(''),[filter,setFilter]=useState('all');
  const [selected,setSelected]=useState([]),[menu,setMenu]=useState(null),[removing,setRemoving]=useState(false);
+ const [hideRead,setHideRead]=useState(false);
  const members=useMemo(()=>shelfEntries(snapshot,shelf,books),[snapshot,shelf,books]);
  const order=members.filter(member=>!member.missing).map(member=>member.book.id);
  const orderIndex=new Map(order.map((id,index)=>[id,index]));
@@ -59,7 +73,7 @@ export function ShelfDetail({snapshot,shelf,books,busy,online,onRead,onDetails,o
   .sort((a,b)=>(b.copy?.state?.openedAt??b.book.progress?.updated??'').localeCompare(a.copy?.state?.openedAt??a.book.progress?.updated??''))[0];
  const needle=query.trim().toLocaleLowerCase();
  const display=shelfDisplayRows(decorated,shelf.books,sorting,row=>row.state==='finished')
-  .filter(row=>sorting||(filter==='all'||filter===row.state)&&(!needle||[row.book.title,row.book.author].join(' ').toLocaleLowerCase().includes(needle)));
+  .filter(row=>sorting||(filter==='all'?(!hideRead||row.state!=='finished'||managing):filter===row.state)&&(!needle||[row.book.title,row.book.author].join(' ').toLocaleLowerCase().includes(needle)));
  const picked=selected.filter(id=>shelf.books.includes(id)),shownIds=display.map(row=>row.book.id);
  const allPicked=shownIds.length>0&&shownIds.every(id=>picked.includes(id));
  const changeMode=next=>{setMode(mode===next?'read':next);setSelected([]);setMenu(null);if(next==='order'){setQuery('');setFilter('all');}};
@@ -76,24 +90,27 @@ export function ShelfDetail({snapshot,shelf,books,busy,online,onRead,onDetails,o
  };
  return <section className="offline-shelf-panel offline-collection-panel" aria-labelledby="offline-shelf-books-heading">
   <div className="offline-shelf-actions"><div>
-   <h2 id="offline-shelf-books-heading">书单图书</h2>
-   <small>{members.length} 本 · {tally.reading} 本在读 · {tally.finished} 本已读{!online?' · 上次同步':''}</small>
+   <h2 id="offline-shelf-books-heading">NAS 书单 · 本机可读 {decorated.filter(r=>r.copy).length}/{members.length}</h2>
+   <small>{members.length} 本 · {tally.reading} 本在读 · {tally.finished} 本已读{tally.finished>0?'（置底）':''}{!online?' · 上次同步':''}</small>
   </div>
    <button className="offline-primary" disabled={locked} onClick={()=>onAdd(snapshot,shelf)}><Plus size={16} aria-hidden="true"/>添加图书</button>
   </div>
   {mode==='read'&&resume&&<div className="offline-collection-resume">
-   <MobileCover book={resume.book} copy={resume.copy} source={snapshot}/><strong>{resume.book.title}</strong>
+   <MobileCover book={resume.book} copy={resume.copy} source={snapshot}/><button className="text-button" onClick={()=>onDetails(resume.book,resume.version,resume.copy,snapshot,online)}>{resume.book.title}</button>
    <button className="offline-primary" type="button" disabled={locked} onClick={()=>onRead(resume.book,resume.version,resume.copy,snapshot)}><BookOpen size={16} aria-hidden="true"/>继续阅读</button>
   </div>}
+  {tally.unavailable>0&&<p className="shelf-issue">有 {tally.unavailable} 本暂不可读。 <a href="/settings.html#catalog">检查目录与导入</a></p>}
   {members.length>0&&<div className="offline-collection-controls">
    {!sorting&&<><label className="offline-search"><Search size={16} aria-hidden="true"/><input type="search" aria-label="搜索此书单" placeholder="搜索书名或作者" value={query} onChange={event=>{setQuery(event.target.value);setSelected([]);setMenu(null);}}/></label>
     <div className="offline-collection-filters" role="group" aria-label="阅读状态">{shelfFilters.map(([key,label])=><button type="button" key={key} aria-pressed={filter===key} onClick={()=>{setFilter(key);setSelected([]);setMenu(null);}}>{label} <small>{tally[key]}</small></button>)}</div></>}
-   {online&&<div className="offline-collection-manage">
-    {order.length>1&&!managing&&<button className="offline-order-toggle" type="button" onClick={()=>changeMode('order')} aria-pressed={sorting} disabled={locked}><ListOrdered size={16} aria-hidden="true"/>{sorting?'完成排序':'调整顺序'}</button>}
-    {!sorting&&<button type="button" onClick={()=>changeMode('manage')} aria-pressed={managing} disabled={locked}>{managing?'完成管理':'管理书目'}</button>}
-   </div>}
+   <div className="pro-pages shelf-command">
+    {mode==='read'&&online&&<button disabled={locked||!display.some(r=>r.version&&!r.copy)} onClick={()=>onBatch(snapshot,display.filter(r=>r.version&&!r.copy))}>批量下载</button>}
+    {mode==='read'&&filter==='all'&&tally.finished>0&&<button aria-pressed={hideRead} onClick={()=>setHideRead(!hideRead)}>{hideRead?'展开已读':'收起已读'}</button>}
+    {online&&order.length>1&&!managing&&<button type="button" aria-label={sorting?'完成排序':'调整顺序'} onClick={()=>changeMode('order')} aria-pressed={sorting} disabled={locked}>{sorting?'完成排序':'排序'}</button>}
+    {online&&!sorting&&<button type="button" aria-label={managing?'完成管理':'管理书目'} onClick={()=>changeMode('manage')} aria-pressed={managing} disabled={locked}>{managing?'完成管理':'管理'}</button>}
+   </div>
   </div>}
-  {managing&&<div className="offline-collection-bulk" aria-label="批量管理">
+  {managing&&<div className="offline-collection-bulk"  aria-label="批量管理">
    <button type="button" disabled={!shownIds.length||locked} onClick={()=>setSelected(allPicked?[]:[...new Set(shownIds)])}>{allPicked?'取消全选':'全选结果'}</button>
    <span role="status">已选 {picked.length} 项{picked.length>500?' · 单次限 500 项':''}</span>
    <button className="offline-collection-remove" type="button" disabled={!picked.length||picked.length>500||locked} onClick={()=>void remove(picked)}><Minus size={16} aria-hidden="true"/>从此书单移出</button>
@@ -112,6 +129,7 @@ export function ShelfDetail({snapshot,shelf,books,busy,online,onRead,onDetails,o
      <div className="offline-shelf-progress">
       <span className="offline-reading-state" data-status={state}>{state==='unavailable'?(missing?'等待重新关联':'未找到可读原件'):label}</span>
       {state==='reading'&&percent!=null&&<span className="offline-reading-percent">{percent}%</span>}
+      {!online&&!copy&&version&&<small>联网后可阅读</small>}
      </div>
     </div>
     {!managing&&<div className="offline-member-tools">{sorting?<><button aria-label={'上移：'+book.title} disabled={locked||i<=0}
@@ -131,20 +149,66 @@ export function ShelfDetail({snapshot,shelf,books,busy,online,onRead,onDetails,o
  </section>;
 }
 
-export function Notes({books,readingKey,hash,loading}){
+export function Notes({books,readingKey,hash,loading,refresh}){
+ const [edit,setEdit]=useState(null),[text,setText]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
+ const save=async event=>{
+  event.preventDefault();
+  if(!edit||busy)return;
+  const note=String(new FormData(event.currentTarget).get('note')||'');
+  setBusy(true);setError('');
+  try{
+   await readerTransport(edit.entry)('/notes/'+edit.note.id,'PATCH',{note,revision:edit.note.revision});
+   await refresh();setEdit(null);notify('注释已保存到本机');
+  }catch(error){setError(error.message);}
+  finally{setBusy(false);}
+ };
+
  const rows=useMemo(()=>books.flatMap(entry=>{
   if(!entry.state)return [];
   const {book,state}=entry;
   const source=state.syncTarget??(!entry.local?{origin:entry.origin,library:entry.library,book:book.id}:null);
   const bookKey=source?[source.origin,source.library,source.book].join('|'):'phone|'+book.id;
   return visibleNotes(state).filter(note=>!note.version_id||note.version_id===entry.version.id).map(note=>({
-   note,bookKey,title:book.title,author:book.author,sourceHref:readingKey(entry.key,note.id),
+   entry,note,bookKey,title:book.title,author:book.author,sourceHref:entry.released?undefined:readingKey(entry.key,note.id),
   }));
  }),[books,readingKey]);
- return <NoteLibrary rows={rows} hash={hash} base="#notes" loading={loading}/>;
+ return <><NoteLibrary rows={rows} hash={hash} base="#notes" loading={loading}
+  exportActions={items=>items.length>0&&<button onClick={()=>setText(notesMarkdown(items))}>导出笔记（{items.length}）</button>}
+  noteActions={row=><>
+   {!row.sourceHref&&<small>重新下载或导入原件后可回到原文</small>}
+   <button onClick={()=>{setError('');setEdit(row);}}>编辑注释</button>
+  </>}/>
+  {text&&<Dialog title="导出笔记" onClose={()=>setText('')}>
+   <label>长按复制 Markdown 文本<textarea style={{width:'100%',userSelect:'text'}} rows={10} readOnly value={text} onFocus={e=>e.currentTarget.select()}/></label>
+   {navigator.clipboard?.writeText&&<button onClick={async()=>{try{await navigator.clipboard.writeText(text);setText('');notify('笔记已复制');}catch{notify('请长按文本复制');}}}>复制全部</button>}
+  </Dialog>}
+  {edit&&<Dialog title="编辑注释" onClose={()=>{if(!busy)setEdit(null);}}>
+   <form onSubmit={save}>
+    {edit.note.quote&&<blockquote>{edit.note.quote}</blockquote>}
+    <label>我的注释<textarea rows={6} maxLength={100000} name="note" defaultValue={edit.note.note} autoFocus/></label>
+    {error&&<p role="alert">{error}</p>}<button className="primary" disabled={busy}>保存到本机</button>
+   </form>
+  </Dialog>}</>;
+
 }
 
-export function Stats({books,rows}){
+export function Stats({books,rows,connected}){
+ const [scope,pick]=useState(()=>localStorage.getItem('stats-scope')||'local');
+ const setScope=value=>{localStorage.setItem('stats-scope',value);pick(value);};
+ const remote=scope==='nas'&&connected;
+ return <>
+  <div className="stats-source" role="group" aria-label="统计来源">
+   <button aria-pressed={!remote} onClick={()=>setScope('local')}>本机统计</button>
+   <button aria-pressed={remote} disabled={!connected} onClick={()=>setScope('nas')}>NAS 统计</button>
+  </div>
+  {remote?<Statistics fetchStats={nasStatistics}/>:<>
+   <p className="report-scope">本机累计记录，按手机时区统计。{connected?'与 NAS 数据分开显示。':'连接 NAS 后可查看服务器记录。'}</p>
+   {rows.some(r=>r.seconds)?<LocalStats books={books} rows={rows}/>:<p className="offline-empty">本机暂无阅读时长。{connected&&<button onClick={()=>setScope('nas')}>查看 NAS 统计</button>}</p>}
+  </>}
+ </>;
+}
+
+function LocalStats({books,rows}){
  const [limit,setLimit]=useState(24);
  const daily={},totals={seconds:0,words:0};
  const index=new Map(books.map(entry=>[entry.key,entry]));
@@ -156,7 +220,8 @@ export function Stats({books,rows}){
  const week=Array.from({length:7},(_,i)=>{const date=new Date();date.setDate(date.getDate()+i-6);const day=dayFormat.format(date);return {day,value:daily[day]??0};});
  const max=Math.max(1,...week.map(item=>item.value));
  return <section className="offline-stats">
-  <div className="offline-metrics">{[[books.length,'本机图书'],[duration(totals.seconds),'阅读时间'],[Object.keys(daily).length,'阅读天数'],[totals.words.toLocaleString('zh-CN'),'已读字词']].map(([value,label])=><div key={label}><span>{label}</span><strong>{value}</strong></div>)}</div>
+  <ReadingReview rows={ranked.map(row=>({title:title(index.get(row.book)),days:row.days}))}/>
+  <div className="offline-metrics">{[[books.filter(entry=>!entry.released).length,'本机图书'],[duration(totals.seconds),'阅读时间'],[Object.keys(daily).length,'阅读天数'],[totals.words.toLocaleString('zh-CN'),'已读字词']].map(([value,label])=><div key={label}><span>{label}</span><strong>{value}</strong></div>)}</div>
   <div className="offline-panel"><h2><BarChart3 size={19}/>最近 7 天</h2>
    <ul className="offline-bars">{week.map(({day,value})=><li key={day}><span>{day.slice(5)}</span><meter aria-label={day+'阅读时长'} aria-valuetext={duration(value)} min={0} max={max} value={value}/><span>{duration(value)}</span></li>)}</ul>
   </div>
