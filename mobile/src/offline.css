@@ -1,4 +1,17 @@
 .offline-shelf{width:min(100%,720px);margin:auto;padding:calc(8px + env(safe-area-inset-top)) 14px calc(62px + env(safe-area-inset-bottom));color:#17233a}
+.library-pull-enabled{overscroll-behavior-y:contain}
+.library-home{min-height:100vh;min-height:100dvh}
+.library-pull{position:relative;height:0;z-index:4;pointer-events:none}
+.library-pull span{position:absolute;top:0;left:50%;display:flex;align-items:center;gap:7px;white-space:nowrap;padding:8px 15px;border:1px solid #d6e2f9;border-radius:24px;color:#234b9f;background:#fff;box-shadow:0 3px 12px #19376320;font-size:13px;font-weight:600;transform:translate(-50%,calc(var(--pull-distance,0px) - 22px))}
+.library-pull[data-phase=ready] span{background:#edf4ff}
+.library-pull[data-phase=ready] svg{transform:rotate(180deg)}
+.library-pull[data-phase=sync]{height:48px}
+.library-pull[data-phase=sync] span{transform:translate(-50%,8px)}
+@media(prefers-reduced-motion:no-preference){
+ .library-pull[data-phase=sync] svg,.offline-tool.is-syncing svg{animation:library-refresh .95s linear infinite}
+ .library-pull svg{transition:transform .15s}
+}
+@keyframes library-refresh{to{transform:rotate(1turn)}}
 .offline-header{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:2px 0 8px;border-bottom:1px solid #e4e9f1}
 .offline-heading{min-width:0;flex:1}
 .offline-heading h1{margin:0;color:#17233a;font-size:21px;line-height:1.28;letter-spacing:0;overflow-wrap:anywhere}
@@ -59,9 +72,12 @@
 .offline-item-info .cover.small strong{font-size:10px;line-height:1.35}
 .offline-cover-slot{display:block;flex:none;min-width:0}
 .offline-item-info h2{font-size:17px;overflow-wrap:anywhere}
-.offline-book-title{width:100%;justify-content:flex-start;text-align:left;background:transparent;border:0;padding:0;touch-action:pan-y;user-select:none;-webkit-touch-callout:none}
+.offline-book-title{min-width:0;width:100%;justify-content:flex-start;text-align:left;background:transparent;border:0;padding:0;touch-action:pan-y;user-select:none;-webkit-touch-callout:none}
 .offline-book-title:hover{background:#f7f9fd}
-.offline-book-title strong{font-size:17px;overflow-wrap:anywhere}
+.offline-book-title>div:last-child,.offline-detail-name{min-width:0;max-width:100%;overflow-wrap:anywhere}
+.offline-book-title strong{font-size:17px}
+.offline-detail-name>.text-button{padding:0;min-height:36px;font-size:13px}
+.offline-detail-name>strong:not(.book-title-preview){display:block}
 .offline-item-info p{margin:2px 0;font-size:12px;color:#53627a}
 .offline-item-info small{color:#53627a}
 .offline-read{flex:1;display:grid;place-items:center;min-height:46px;color:#1c48b4;background:#eaf0fd;border-radius:8px;font-weight:650}
@@ -141,7 +157,7 @@
 .offline-recent .cover{display:none}
 .offline-recent .offline-cover-slot{display:none}
 .offline-recent.offline-reading-list .offline-cover-slot{display:block}
-.offline-recent .offline-book-title strong{display:-webkit-box;overflow:hidden;-webkit-line-clamp:2;-webkit-box-orient:vertical;font-size:13px;line-height:1.28}
+.offline-recent .offline-book-title strong{font-size:13px;line-height:1.28}
 .offline-recent .offline-book-title p{margin:4px 0 0}
 .offline-recent .offline-read{flex:none;min-height:44px;width:100%;margin-top:auto;justify-content:center;padding:0;font-size:13px}
 @media(max-width:600px){
@@ -203,7 +219,7 @@
 .offline-collection[data-view=grid] .offline-book-title .offline-cover-slot{min-height:0;align-self:start;max-width:100%;width:100%}
 .offline-collection[data-view=grid] .offline-book-title .cover.small{width:100%;height:auto;aspect-ratio:3/4;max-height:218px;padding:13% 10%;border-radius:5px}
 .offline-collection[data-view=grid] .offline-book-title .cover strong{font-size:clamp(13px,3.8vw,20px)}
-.offline-collection[data-view=grid] .offline-book-title>div:last-child>strong{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;font-size:14px}
+.offline-collection[data-view=grid] .book-title-preview{font-size:14px;line-height:1.4}
 .offline-collection[data-view=grid] .offline-actions{gap:4px}
 .offline-collection[data-view=grid] .offline-actions .offline-read{font-size:13px;padding-inline:5px}
 .offline-info-dialog .offline-detail-actions{margin:12px 0 16px;display:flex;flex-wrap:wrap;gap:6px}

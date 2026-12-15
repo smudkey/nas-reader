@@ -36,6 +36,7 @@ import java.util.Collections;
 public final class ReaderActivity extends AppCompatActivity {
     private WebView web;
     private URI origin;
+    private String routeMode;
     private LocalReadingVoice readingVoice;
     private AlertDialog errorDialog;
     private ValueCallback<Uri[]> pendingUpload;
@@ -50,7 +51,10 @@ public final class ReaderActivity extends AppCompatActivity {
         super.onCreate(state);
         String address = getIntent().getStringExtra("origin");
         try {
-            origin = NasOrigin.parse(address, address != null && address.startsWith("http://"));
+            NasProfiles profiles=new NasProfiles(this);
+            origin = profiles.selected(address);
+            routeMode = profiles.mode();
+            NasProfiles.startReader();
         } catch (IllegalArgumentException e) {
             finish();
             return;
@@ -102,7 +106,15 @@ public final class ReaderActivity extends AppCompatActivity {
                 return !NasOrigin.matches(origin, url); // Android 6 callback.
             }
             @Override public WebResourceResponse shouldInterceptRequest(WebView view, WebResourceRequest request) {
-                if (NasOrigin.matches(origin, request.getUrl().toString())) return null;
+                if (NasOrigin.matches(origin, request.getUrl().toString())) {
+                    try {
+                        if (NasOrigin.PUBLIC.equals(routeMode)&&!NasProfiles.isPublic()) throw new java.io.IOException();
+                        NasProfiles.checkRoute(ReaderActivity.this, origin, routeMode);
+                        return null;
+                    } catch (java.io.IOException e) {
+                        runOnUiThread(()->{if(!isFinishing()) finish();});
+                    }
+                }
                 return new WebResourceResponse("text/plain", "UTF-8", new ByteArrayInputStream(new byte[0]));
             }
             @Override public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
@@ -243,7 +255,15 @@ public final class ReaderActivity extends AppCompatActivity {
         super.onResume();
         if (web != null) web.onResume();
     }
+    @Override protected void onStop() {
+        super.onStop();
+        if(!isFinishing()&&!isChangingConfigurations()&&NasOrigin.PUBLIC.equals(routeMode)) {
+            NasProfiles.endTemporary();
+            finish();
+        }
+    }
     @Override protected void onDestroy() {
+        if(!isChangingConfigurations())NasProfiles.stopReader();
         if (readingVoice != null) readingVoice.close();
         if (errorDialog != null) errorDialog.dismiss();
         if (pendingUpload != null) { pendingUpload.onReceiveValue(null); pendingUpload = null; }

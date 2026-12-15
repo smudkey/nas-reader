@@ -32,7 +32,7 @@ export function ShelfList({snapshot,busy,connected,online,onOpen,onCreate}){
   const reading=rows.filter(b=>b.status==='reading');
   const recent=reading.filter(b=>b.progress?.updated).sort((a,b)=>b.progress.updated.localeCompare(a.progress.updated))[0];
   return <><small>{shelf.books.length} 本 · 在读 {reading.length} · 已读 {rows.filter(b=>b.status==='finished').length}</small>
-   {recent&&<small>接着读《{recent.title}》</small>}</>;
+   {recent&&<small className="book-title-preview">接着读《{recent.title}》</small>}</>;
  };
  const visible=snapshot.shelves.filter(shelf=>shelf.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
  return <section className="offline-shelf-index" aria-label="自建书单">
@@ -96,7 +96,7 @@ export function ShelfDetail({snapshot,shelf,books,busy,online,onRead,onDetails,o
    <button className="offline-primary" disabled={locked} onClick={()=>onAdd(snapshot,shelf)}><Plus size={16} aria-hidden="true"/>添加图书</button>
   </div>
   {mode==='read'&&resume&&<div className="offline-collection-resume">
-   <MobileCover book={resume.book} copy={resume.copy} source={snapshot}/><button className="text-button" onClick={()=>onDetails(resume.book,resume.version,resume.copy,snapshot,online)}>{resume.book.title}</button>
+   <MobileCover book={resume.book} copy={resume.copy} source={snapshot}/><button className="text-button" onClick={()=>onDetails(resume.book,resume.version,resume.copy,snapshot,online)}><span className="book-title-preview">{resume.book.title}</span></button>
    <button className="offline-primary" type="button" disabled={locked} onClick={()=>onRead(resume.book,resume.version,resume.copy,snapshot)}><BookOpen size={16} aria-hidden="true"/>继续阅读</button>
   </div>}
   {tally.unavailable>0&&<p className="shelf-issue">有 {tally.unavailable} 本暂不可读。 <a href="/settings.html#catalog">检查目录与导入</a></p>}
@@ -124,7 +124,7 @@ export function ShelfDetail({snapshot,shelf,books,busy,online,onRead,onDetails,o
      <span className="offline-shelf-ordinal" aria-label={`书单序号 ${ordinal}`}>{ordinal}</span>}
     <span className="offline-collection-cover" aria-hidden="true">{missing?<BookOpen size={17}/>:<MobileCover book={book} copy={copy} source={snapshot}/>}</span>
     <div className="offline-member-info">
-     <button className="offline-shelf-book" disabled={missing} onClick={()=>onDetails(book,version,copy,snapshot,online)}>{book.title}</button>
+     <button className="offline-shelf-book" disabled={missing} onClick={()=>onDetails(book,version,copy,snapshot,online)}><span className="book-title-preview">{book.title}</span></button>
      {book.author&&<span className="offline-shelf-author">{book.author}</span>}
      <div className="offline-shelf-progress">
       <span className="offline-reading-state" data-status={state}>{state==='unavailable'?(missing?'等待重新关联':'未找到可读原件'):label}</span>
@@ -226,7 +226,7 @@ function LocalStats({books,rows}){
    <ul className="offline-bars">{week.map(({day,value})=><li key={day}><span>{day.slice(5)}</span><meter aria-label={day+'阅读时长'} aria-valuetext={duration(value)} min={0} max={max} value={value}/><span>{duration(value)}</span></li>)}</ul>
   </div>
   <div className="offline-panel"><h2>每本书</h2>{!ranked.length?<p>本机阅读后，时间和字词数会记录在这里。</p>:
-   <ul className="offline-stat-books">{ranked.slice(0,limit).map(row=><li key={row.book}><strong>{title(index.get(row.book))}</strong><span>{duration(row.seconds)} · {Object.keys(row.days).length} 天 · {row.words.toLocaleString('zh-CN')} 字词</span></li>)}</ul>}
+   <ul className="offline-stat-books">{ranked.slice(0,limit).map(row=><li key={row.book}><strong className="book-title-preview">{title(index.get(row.book))}</strong><span>{duration(row.seconds)} · {Object.keys(row.days).length} 天 · {row.words.toLocaleString('zh-CN')} 字词</span></li>)}</ul>}
    {ranked.length>limit&&<button onClick={()=>setLimit(limit+24)}>查看更多</button>}
   </div>
  </section>;

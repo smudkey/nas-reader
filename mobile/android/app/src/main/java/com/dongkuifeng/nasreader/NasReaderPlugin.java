@@ -1,7 +1,6 @@
 package com.dongkuifeng.nasreader;
 
 import android.content.ActivityNotFoundException;
-import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.webkit.CookieManager;
@@ -97,73 +96,129 @@ public final class NasReaderPlugin extends Plugin {
         offlinePool.execute(() -> {
             try { call.resolve(task.run(new OfflineNasTransport(getContext()))); }
             catch (OfflineNasTransport.OfflineError e) { call.reject(e.getMessage(), Integer.toString(e.status)); }
+            catch (NasProfiles.RouteError e) { call.reject(e.getMessage(),"route"); }
             catch (SSLException e) { call.reject("无法验证 NAS 的 HTTPS 证书。", "tls"); }
             catch (Exception e) { call.reject("暂时连不上 NAS，或无法读取所选文件。请联网后重试。", "network"); }
         });
     }
 
-    @PluginMethod public void getProfile(PluginCall call) {
-        JSObject result = new JSObject();
-        result.put("origin", getContext().getSharedPreferences("nas-reader", Context.MODE_PRIVATE).getString("origin", ""));
-        call.resolve(result);
+    private NasProfiles profiles() { return new NasProfiles(getContext()); }
+    private volatile int backgroundCount;
+
+    @Override protected void handleOnStop() {
+        backgroundCount++;
+        NasProfiles.background();
     }
 
+    @PluginMethod public void getProfile(PluginCall call) { call.resolve(profiles().info()); }
+
     @PluginMethod public void saveProfile(PluginCall call) {
+        if (busy.get()) { call.reject("连接处理中，请稍后再试。"); return; }
         try {
-            URI origin = NasOrigin.parse(call.getString("origin"), Boolean.TRUE.equals(call.getBoolean("allowHttp", false)));
-            remember(origin);
-            call.resolve();
+            NasProfiles p=profiles();
+            String mode=call.getString("mode","");
+            URI origin=NasOrigin.parse(call.getString("origin"),mode);
+            p.ensureSeparateHost(origin,mode);
+            p.save(origin,mode);
+            call.resolve(p.info());
         } catch (IllegalArgumentException e) { call.reject(e.getMessage()); }
+    }
+
+    @PluginMethod public void testConnection(PluginCall call) {
+        offlinePool.execute(() -> {
+            try {
+                String mode=call.getString("mode","");
+                URI origin=NasOrigin.parse(call.getString("origin"),mode);
+                JSObject out=new JSObject();
+                out.put("needsSetup",probe(origin,mode));
+                call.resolve(out);
+            } catch (Exception e) { rejectLogin(call,e); }
+        });
+    }
+
+    @PluginMethod public void selectConnection(PluginCall call) {
+        NasProfiles p=profiles();
+        if (!p.automatic() || !busy.compareAndSet(false,true)) { call.resolve(p.info()); return; }
+        offlinePool.execute(() -> {
+            try { p.switchIfAvailable(); call.resolve(p.info()); }
+            catch(Exception e) { rejectLogin(call,e); }
+            finally { busy.set(false); }
+        });
+    }
+
+    @PluginMethod public void setAutomatic(PluginCall call) {
+        NasProfiles p=profiles();
+        p.setAutomatic(Boolean.TRUE.equals(call.getBoolean("enabled",false)));
+        call.resolve(p.info());
+    }
+
+    @PluginMethod public void endTemporary(PluginCall call) {
+        NasProfiles.endTemporary();
+        call.resolve(profiles().info());
     }
 
     @PluginMethod public void openOnlineBook(PluginCall call) {
         String book = call.getString("book", ""), version = call.getString("version", ""), origin = call.getString("origin", "");
         if (!book.matches("[0-9a-f]{32}") || !version.matches("[0-9a-f]{32}")
-                || !origin.equals(getContext().getSharedPreferences("nas-reader", Context.MODE_PRIVATE).getString("origin", ""))) {
+) {
             call.reject("图书或 NAS 地址已变化，请刷新书库。");
             return;
         }
         String query = Boolean.TRUE.equals(call.getBoolean("restart", false)) ? "?restart=1" : "";
         String passage = call.getString("passage", "");
         if (passage.matches("note=[a-zA-Z0-9_-]{1,80}") || passage.matches("section=[0-9]{1,7}&hit=[0-9]{1,9}\\.[0-9]{1,9}\\.[0-9]{1,3}")) query = "?" + passage;
-        openReader(call, origin, origin.startsWith("http://"), "/#/read/" + book + "/" + version + query);
+        openReader(call, origin, "/#/read/" + book + "/" + version + query);
     }
 
     @PluginMethod public void loginNas(PluginCall call) {
         final URI origin;
+        final NasProfiles p=profiles();
+        final String mode=call.getString("mode","");
+        final boolean temporary=NasOrigin.PUBLIC.equals(mode);
+        final int foreground=backgroundCount;
+        final boolean link=!temporary && Boolean.TRUE.equals(call.getBoolean("link",false));
+        String username=call.getString("username","admin"),password=call.getString("password","");
         try {
-            origin = NasOrigin.parse(call.getString("origin"), Boolean.TRUE.equals(call.getBoolean("allowHttp", false)));
+            origin=NasOrigin.parse(call.getString("origin"),mode);
+            p.ensureSeparateHost(origin,mode);
+            if(temporary && !origin.toString().equals(call.getString("confirmedOrigin","")))
+                throw new IllegalArgumentException("请确认本次公网 HTTP 地址和明文传输风险。");
+            if(password.isEmpty()&&!p.canResume(origin,mode))
+                throw new IllegalArgumentException("首次连接此地址请填写密码。");
         } catch (IllegalArgumentException e) { call.reject(e.getMessage()); return; }
-        String username = call.getString("username", "admin");
-        String password = call.getString("password", "");
-        if (password.length() > 4096) { call.reject("密码过长。", "400"); return; }
-        if (!busy.compareAndSet(false, true)) { call.reject("正在连接书库。"); return; }
+        if (password.length()>4096) { call.reject("密码过长。","400"); return; }
+        if (!busy.compareAndSet(false,true)) { call.reject("正在连接书库。"); return; }
         offlinePool.execute(() -> {
             try {
-                OfflineNasTransport transport = new OfflineNasTransport(getContext(), origin);
-                if (password.isEmpty()) {
-                    transport.request("/api/mobile/identity", null);
-                    remember(origin); busy.set(false); call.resolve();
-                    return;
+                OfflineNasTransport transport=new OfflineNasTransport(getContext(),origin,mode);
+                String session=null;
+                if(!password.isEmpty()) {
+                    if(probe(origin,mode)) throw new OfflineNasTransport.OfflineError("请先在 NAS 网页端完成首次设置。",409);
+                    if(temporary && foreground!=backgroundCount) throw new IllegalArgumentException("本次授权已过期。");
+                    session=transport.login(username,password);
                 }
-                if (probe(origin)) throw new OfflineNasTransport.OfflineError("请先在 NAS 网页端完成首次设置。", 409);
-                String cookie = transport.login(username, password);
-                getActivity().runOnUiThread(() -> CookieManager.getInstance().setCookie(origin + "/", cookie, applied -> {
-                    if (!Boolean.TRUE.equals(applied)) {
-                        busy.set(false); call.reject("无法保存登录会话，请检查 NAS 地址和 HTTPS 设置。", "502"); return;
-                    }
-                    offlinePool.execute(() -> {
-                        try {
-                            CookieManager.getInstance().flush();
-                            transport.request("/api/mobile/identity", null);
-                            remember(origin); call.resolve();
-                        } catch (Exception e) { rejectLogin(call, e); }
-                        finally { busy.set(false); }
-                    });
+                JSONObject who=transport.identityWithSession(session);
+                if(!username.equals(who.optString("username","admin")))
+                    throw new IllegalArgumentException("账号不符，切换账号请填写密码。");
+                NasProfiles.identity(who);
+                if(link)p.verifyAssociation(mode,who);
+                if(session==null) {
+                    p.activate(origin,mode,who,link);
+                    busy.set(false);call.resolve(p.info());return;
+                }
+                final String cookie=temporary?session.split(";",2)[0]+"; HttpOnly; Path=/":session;
+                getActivity().runOnUiThread(() -> CookieManager.getInstance().setCookie(origin+"/",cookie,applied -> {
+                    try {
+                        if(!Boolean.TRUE.equals(applied)) { call.reject("无法保存登录会话，请检查 NAS 地址。"); return; }
+                        if(temporary && foreground!=backgroundCount) {
+                            NasProfiles.clearCookie(origin);call.reject("本次授权已过期。");return;
+                        }
+                        p.activate(origin,mode,who,link);
+                        if(!temporary)offlinePool.execute(()->CookieManager.getInstance().flush());
+                        call.resolve(p.info());
+                    } finally { busy.set(false); }
                 }));
-            } catch (Exception e) {
-                busy.set(false); rejectLogin(call, e);
-            }
+            } catch(Exception e) { busy.set(false);rejectLogin(call,e); }
         });
     }
 
@@ -172,22 +227,26 @@ public final class NasReaderPlugin extends Plugin {
             OfflineNasTransport.OfflineError e = (OfflineNasTransport.OfflineError) error;
             call.reject(e.getMessage(), Integer.toString(e.status));
         } else if (error instanceof SSLException) call.reject("无法验证 NAS 的 HTTPS 证书。", "tls");
-        else if (error instanceof IllegalArgumentException || error instanceof org.json.JSONException)
+        else if (error instanceof NasProfiles.RouteError || error instanceof IllegalArgumentException) call.reject(error.getMessage(),"address");
+        else if (error instanceof java.net.UnknownHostException) call.reject("无法解析地址，请检查域名或 MagicDNS。","dns");
+        else if (error instanceof java.net.SocketTimeoutException) call.reject("连接超时，请检查 NAS 地址、端口和网络。","timeout");
+        else if (error instanceof org.json.JSONException)
             call.reject("此地址没有返回 NAS 书库的状态，请检查端口或反向代理设置。", "response");
         else call.reject("暂时连不上 NAS，请检查连接后重试。", "network");
     }
 
     @PluginMethod public void connect(PluginCall call) {
         if (!Boolean.TRUE.equals(call.getBoolean("tasks", false))) { call.reject("请在手机设置中登录 NAS。"); return; }
-        openReader(call, call.getString("origin"), Boolean.TRUE.equals(call.getBoolean("allowHttp", false)), "/#/settings/tasks");
+        openReader(call, call.getString("origin"), "/#/settings/tasks");
     }
 
     @PluginMethod public void openBackupPage(PluginCall call) {
-        String saved = getContext().getSharedPreferences("nas-reader", Context.MODE_PRIVATE).getString("origin", "");
-        if (saved.isEmpty()) { call.reject("请先配置 NAS 地址。"); return; }
-        final URI origin;
-        try { origin = NasOrigin.parse(saved, saved.startsWith("http://")); }
-        catch (IllegalArgumentException e) { call.reject(e.getMessage()); return; }
+        final NasProfiles p=profiles();
+        final URI origin=p.active();
+        if (origin==null||NasProfiles.isPublic()) {call.reject("请先通过非公网 HTTP 方式登录。");return;}
+        offlinePool.execute(() -> {
+            try {NasProfiles.checkRoute(getContext(),origin,p.mode());}
+            catch(Exception e){rejectLogin(call,e);return;}
         getActivity().runOnUiThread(() -> {
             try {
                 Intent browser = new Intent(Intent.ACTION_VIEW, Uri.parse(origin + "/#/settings/backup"));
@@ -198,16 +257,14 @@ public final class NasReaderPlugin extends Plugin {
                 call.reject("没有可用的浏览器，请手动打开 NAS 书库。");
             }
         });
+        });
     }
 
-    private void remember(URI origin) {
-        getContext().getSharedPreferences("nas-reader", Context.MODE_PRIVATE).edit().putString("origin", origin.toString()).apply();
-    }
-
-    private void openReader(PluginCall call, String target, boolean allowHttp, String path) {
+    private void openReader(PluginCall call, String target, String path) {
         final URI origin;
         try {
-            origin = NasOrigin.parse(target, allowHttp);
+            origin = profiles().selected(target);
+            if(NasProfiles.isPublic()&&!path.startsWith("/#/read/"))throw new IllegalArgumentException("临时连接不支持导入任务。");
         } catch (IllegalArgumentException e) {
             call.reject(e.getMessage());
             return;
@@ -215,10 +272,11 @@ public final class NasReaderPlugin extends Plugin {
         if (!busy.compareAndSet(false, true)) { call.reject("正在连接书库。"); return; }
         getBridge().execute(() -> {
             try {
-                probe(origin);
+                probe(origin,profiles().mode());
                 getActivity().runOnUiThread(() -> {
                     if (getActivity().isFinishing() || getActivity().isDestroyed()) { busy.set(false); return; }
-                    remember(origin);
+                    if(!origin.toString().equals(profiles().origin())) {busy.set(false);call.reject("连接已变化，请重试。");return;}
+                    NasProfiles.startReader();
                     getActivity().startActivity(new Intent(getContext(), ReaderActivity.class)
                         .putExtra("origin", origin.toString()).putExtra("readPath", path));
                     busy.set(false);
@@ -226,16 +284,13 @@ public final class NasReaderPlugin extends Plugin {
                 });
             } catch (Exception e) {
                 busy.set(false);
-                if (e instanceof SSLException) call.reject("无法验证 HTTPS 证书，请检查证书是否受手机信任、是否与地址匹配。");
-                else if (e instanceof IllegalArgumentException || e instanceof org.json.JSONException)
-                    call.reject("此地址没有返回 NAS 书库的状态，请检查端口或反向代理设置。");
-                else call.reject("暂时连不上书库。请确认手机能访问 NAS，并检查地址和端口。");
+                rejectLogin(call,e);
             }
         });
     }
 
-    private static boolean probe(URI origin) throws Exception {
-        HttpURLConnection connection = (HttpURLConnection) origin.resolve("/api/auth/status").toURL().openConnection();
+    private boolean probe(URI origin,String mode) throws Exception {
+        HttpURLConnection connection=NasProfiles.connect(getContext(),origin,mode,"/api/auth/status");
         long deadline = android.os.SystemClock.elapsedRealtime() + 10000;
         try {
             connection.setInstanceFollowRedirects(false);
@@ -245,17 +300,17 @@ public final class NasReaderPlugin extends Plugin {
             connection.setRequestProperty("Accept", "application/json");
             int status = connection.getResponseCode();
             if (status < 200 || status >= 300 || connection.getContentLength() > MAX_RESPONSE)
-                throw new IllegalArgumentException("NAS status response");
+                throw new org.json.JSONException("NAS status response");
             try (InputStream input = connection.getInputStream(); ByteArrayOutputStream buffer = new ByteArrayOutputStream()) {
                 byte[] chunk = new byte[1024];
                 for (int count; (count = input.read(chunk)) != -1;) {
                     if (android.os.SystemClock.elapsedRealtime() > deadline || buffer.size() + count > MAX_RESPONSE)
-                        throw new IllegalArgumentException("NAS status response limit");
+                        throw new org.json.JSONException("NAS status response limit");
                     buffer.write(chunk, 0, count);
                 }
                 JSONObject payload = new JSONObject(new String(buffer.toByteArray(), StandardCharsets.UTF_8));
                 if (!(payload.opt("needs_setup") instanceof Boolean) || !(payload.opt("authenticated") instanceof Boolean))
-                    throw new IllegalArgumentException("NAS status payload");
+                    throw new org.json.JSONException("NAS status payload");
                 return payload.getBoolean("needs_setup");
             }
         } finally {

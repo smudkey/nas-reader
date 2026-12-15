@@ -24,4 +24,17 @@ public class NasOriginTest {
             assertThrows(IllegalArgumentException.class, () -> NasOrigin.parse(invalid, true));
         }
     }
+    @Test public void modesAreIsolated() throws Exception {
+        for (String host : new String[]{"100.64.0.1","100.127.255.254","[fd7a:115c:a1e0::1]","my-nas","nas.home.ts.net"}) {
+            String url="http://"+host+":8765";
+            assertEquals(url,NasOrigin.parse(url,"tailscale").toString());
+            for (String other : new String[]{"lan","https","public"})
+                assertThrows(IllegalArgumentException.class,()->NasOrigin.parse(url,other));
+        }
+        for(String host:new String[]{"100.63.255.255","100.128.0.1","[fd7a:115c:a1e1::1]","nas.example.org","localhost","10.0.0.1"})
+            assertThrows(IllegalArgumentException.class,()->NasOrigin.parse("http://"+host,"tailscale"));
+        assertTrue(NasOrigin.tailAddress(java.net.InetAddress.getByName("fd7a:115c:a1e0::7")));
+        assertFalse(NasOrigin.tailAddress(java.net.InetAddress.getByName("100.128.0.1")));
+        assertEquals("http://books.example.org",NasOrigin.parse("http://books.example.org","public").toString());
+    }
 }

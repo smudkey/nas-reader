@@ -6,7 +6,7 @@ import {NotebookWorkspace} from '@reader/NotebookWorkspace.tsx';
 import {OfflineSpace,DownloadQueue} from './OfflineSpace.jsx';
 import {partition} from './offline-db.mjs';
 import {Dialog} from '@reader/components.tsx';
-import {nasDiscovery,nasNotes,openImportTasks} from './offline-client.mjs';
+import {nasDiscovery,nasNotes,openImportTasks,selectConnection,importOrigin} from './offline-client.mjs';
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {BookOpen,Check,ChevronLeft,ChevronRight,Download,Plus,RefreshCw,Search,Sparkles,X} from 'lucide-react';
@@ -33,6 +33,7 @@ import {recentReading} from './recent-reading.mjs';
 import {readingSummary} from './book-info.mjs';
 import {invalidateTextPreparation,readerIndexStore,updateTextQueue} from './background-reflow.mjs';
 import {prioritizeOcr,recognizeManually,updateOcrQueue} from './ocr-queue.mjs';
+import LibraryPullRefresh from './LibraryPullRefresh.jsx';
 import MobileNav,{mobileSections} from './MobileNav.jsx';
 import './offline.css';
 import '@reader/libraryDesign.css';
@@ -43,7 +44,7 @@ const readingKey=(key,note,restart=false)=>'#book='+encodeURIComponent(key)+(not
 const where=position=>position&&Number.isFinite(position.fraction)?Math.round(position.fraction*100)+'%':position&&Number.isFinite(position.section)?`第 ${position.section+1} 节`:'暂无进度';
 const errorText=e=>String(e?.message||'暂时无法完成，请重试。');
 const size=bytes=>bytes>=1048576?`${(bytes/1048576).toFixed(1)} MB`:bytes?`${Math.ceil(bytes/1024)} KB`:'';
-const reachableFailure=error=>['network','tls','401','404'].includes(String(error?.code));
+const reachableFailure=error=>['network','tls','route','401','404'].includes(String(error?.code));
 const menus=mobileSections.filter(([value])=>value!=='settings');
 
 function LocalReader({entry,onExit,onRegisterExit,onBookInfo}){
@@ -98,7 +99,7 @@ function OfflineApp(){
  const [readingPage,setReadingPage]=useState(1);
  const [libraryView,setLibraryView]=useState(()=>readLibraryView('list'));
  const [data,setData]=useState({nasShelves:null,stats:[]}),[config,setConfig]=useState('');
- const operation=useRef(false),didEnter=useRef(false),modeRef=useRef(mode),catalogLoading=useRef(false),lastCatalog=useRef(0),picker=useRef(null);
+ const operation=useRef(false),didEnter=useRef(false),modeRef=useRef(mode),catalogLoading=useRef(null),lastCatalog=useRef(0),picker=useRef(null);
  const pendingSync=useRef(null),fileTarget=useRef(null),heading=useRef(null),previousShelf=useRef('');
  const closing=useRef(new Set()),exitSave=useRef(null);
  const readingLocks=()=>[queryKey(),...closing.current];
@@ -116,20 +117,56 @@ function OfflineApp(){
  const notify=msg=>setMessage(msg);
  const viewLocal=()=>{setAvailability('all');setMode('local');setFilter('');setPage(1);};
  const fallback=msg=>{viewLocal();notify(msg);};
+ const loadCatalog=async()=>{
+  // A manual refresh can supersede an older automatic request.
+  const request=catalog(catalogLimit.current);
+  catalogLoading.current=request;
+  try{
+   const result=await request;
+   if(catalogLoading.current!==request||modePreference()!=='nas'||!navigator.onLine)return;
+   lastCatalog.current=Date.now();
+   setAvailable(result);setMode('nas');
+  }catch(error){
+   if(catalogLoading.current===request)throw error;
+  }finally{
+   if(catalogLoading.current===request)catalogLoading.current=null;
+  }
+ };
  const sync=async(pull=false,exitedKey='')=>{
   if(pull&&(operation.current||queryKey()))return;
-  if(pull){operation.current=true;setBusy('sync');}
+  if(pull){
+   operation.current=true;setBusy('sync');setSyncToast(null);
+   catalogLoading.current=null;
+  }
+  let result;
   try{
-   const locks=()=>[queryKey(),...[...closing.current].filter(key=>key!==exitedKey)];
-   const result=await (exitedKey?syncAfterReading(exitedKey,locks):syncOffline(pull,readingLocks));if(result.reachable!==undefined)setNasReachable(result.reachable);
-   if(result.message)notify(result.message);
-   else if(result.success){setSyncToast({text:result.success});if(pull)notify('');}
-   window.dispatchEvent(new Event('offline-sync'));
-  }catch(error){setNasReachable(false);if(pull)notify(errorText(error));}
-  finally{
-   await refresh().catch(error=>notify(errorText(error)));
+   if(pull&&!config){
+    result={success:'本机书库已刷新。'};
+   }else{
+    if(pull&&navigator.onLine)await selectConnection(true);
+    const locks=()=>[queryKey(),...[...closing.current].filter(key=>key!==exitedKey)];
+    result=await (exitedKey?syncAfterReading(exitedKey,locks):syncOffline(pull,readingLocks));
+    if(result.reachable!==undefined)setNasReachable(result.reachable);
+    if(pull&&modePreference()==='nas'){
+     if(!navigator.onLine||result.reachable===false)viewLocal();
+     else await loadCatalog();
+    }
+   }
+  }catch(error){
+   result=null;
+   setNasReachable(false);
+   if(pull){
+    if(modeRef.current==='nas'&&reachableFailure(error))fallback(errorText(error)+' 已显示本机书库。');
+    else notify(errorText(error));
+   }
+  }finally{
+   await refresh().catch(error=>{result=null;notify(errorText(error));});
    if(pull){operation.current=false;setBusy('');}
   }
+  if(!result)return;
+  if(result.message)notify(result.message);
+  else if(result.success){setSyncToast({text:result.success});if(pull)notify('');}
+  window.dispatchEvent(new Event('offline-sync'));
  };
  useEffect(()=>{
   let reading=queryKey();
@@ -153,23 +190,24 @@ function OfflineApp(){
    setRoute(location.hash);
    if(next)didEnter.current=true;
   };
-  const show=()=>{
+  let disposed=false;
+  const show=async event=>{
    if(partition!==(localStorage.getItem('reader:partition')||'')){location.replace('/index.html#library');location.reload();return;}
    setOnline(navigator.onLine);
    if(document.hidden)return;
    setLibraryView(readLibraryView('list'));
    if(modePreference()==='local'&&modeRef.current==='nas'&&!queryKey())viewLocal();
    if(!navigator.onLine){if(modeRef.current==='nas'&&!queryKey())fallback('NAS 暂不可连接，已显示本机书库。');return;}
+   if(!queryKey()&&!operation.current&&!catalogLoading.current){
+    const selected=await selectConnection(event?.type==='online').catch(()=>null);
+    if(disposed||document.hidden||!navigator.onLine)return;
+    if(selected&&!selected.origin&&modeRef.current==='nas'&&!queryKey())viewLocal();
+   }
    if(modePreference()==='nas'&&!queryKey()&&!operation.current&&!catalogLoading.current&&
       (modeRef.current!=='nas'||Date.now()-lastCatalog.current>15000)){
-    catalogLoading.current=true;
-    const load=catalog(catalogLimit.current).then(result=>{
-     lastCatalog.current=Date.now();
-     if(modePreference()==='nas'&&navigator.onLine){setAvailable(result);setMode('nas');}
-    });
-    void load.catch(error=>fallback(errorText(error)+' 已显示本机书库。')).finally(()=>{catalogLoading.current=false;});
+    void loadCatalog().catch(error=>fallback(errorText(error)+' 已显示本机书库。'));
    }
-   void sync();
+   if(!operation.current)void sync();
   };
   let deferred;
   const draft=()=>{clearTimeout(deferred);deferred=setTimeout(()=>{if(!document.hidden&&navigator.onLine)void sync();},1600);};
@@ -191,7 +229,7 @@ function OfflineApp(){
   window.addEventListener('offline-activity',statistics);
   const timer=setInterval(show,30000);
   void refresh().catch(e=>notify(errorText(e)));show();
-  return()=>{clearInterval(timer);clearTimeout(deferred);clearTimeout(ocrSync);window.removeEventListener('offline-ocr-produced',ocrProduced);window.removeEventListener('hashchange',hash);window.removeEventListener('popstate',hash);window.removeEventListener('online',show);
+  return()=>{disposed=true;clearInterval(timer);clearTimeout(deferred);clearTimeout(ocrSync);window.removeEventListener('offline-ocr-produced',ocrProduced);window.removeEventListener('hashchange',hash);window.removeEventListener('popstate',hash);window.removeEventListener('online',show);
    window.removeEventListener('offline',show);window.removeEventListener('focus',show);window.removeEventListener('pageshow',show);document.removeEventListener('visibilitychange',show);
    window.removeEventListener('reader-toast',updateToast);window.removeEventListener('reader-confirm',confirm);window.removeEventListener('offline-draft',draft);window.removeEventListener('offline-activity',statistics);window.removeEventListener('offline-ocr-work',ocrWork);clearTimeout(pendingSync.current);};
  },[]);
@@ -324,7 +362,7 @@ function OfflineApp(){
  const scheduleSync=()=>{if(navigator.onLine){clearTimeout(pendingSync.current);pendingSync.current=setTimeout(()=>void sync(),350);}};
  const chooseFiles=target=>{fileTarget.current=target;picker.current?.click();};
  const importFiles=(files,target)=>action('import',async()=>{
-  const {importLocal}=await import('./local-import.mjs'),origin=await profile().catch(()=>'');
+  const {importLocal}=await import('./local-import.mjs'),origin=await importOrigin().catch(()=>'');
   let added=0,existing=0,queued=0;const failures=[];
   for(const file of files){
    try{
@@ -495,7 +533,8 @@ function OfflineApp(){
    setDetail({book,version:copy?.version??version,copy,source:latest,online});
   }catch(error){notify(errorText(error));}
  };
- return <main className="offline-shelf">
+ const libraryHome=section==='library'&&!space&&!allReading;
+ return <main className={'offline-shelf'+(libraryHome?' library-home':'')}>
   {importInput}
   <header className="offline-header">
    {allReading?<button className="offline-shelf-back" aria-label="返回书库" title="返回书库" onClick={closeAllReading}><ChevronLeft size={24} aria-hidden="true"/></button>
@@ -504,17 +543,18 @@ function OfflineApp(){
     <BookOpen size={20} aria-hidden="true"/></button>}
    <div className={'offline-heading'+(section==='shelves'&&!selectedShelf?' offline-heading-shelves':'')}><h1 tabIndex={-1} ref={heading}>{sectionTitle}</h1></div>
    <div className="offline-lead-actions">
-    {section==='library'&&!space&&!allReading&&<button className="offline-tool offline-import" aria-label="导入图书" title="导入图书" disabled={!!busy} onClick={()=>setImportChoices(true)}>
+    {libraryHome&&<button className="offline-tool offline-import" aria-label="导入图书" title="导入图书" disabled={!!busy} onClick={()=>setImportChoices(true)}>
       <Plus size={23} aria-hidden="true"/></button>}
     {config&&(section==='library'||section==='shelves')&&<button className={'offline-tool'+(busy==='sync'?' is-syncing':'')} aria-label={busy==='sync'?'同步中':'同步 NAS'}
      title="同步 NAS" onClick={()=>void sync(true)} disabled={!!busy}><RefreshCw size={18} aria-hidden="true"/></button>}
    </div>
   </header>
+  {libraryHome&&<LibraryPullRefresh busy={busy} connected={!!config} onRefresh={()=>sync(true)}/>}
   <MobileNav active={section} onSelect={selectSection}/>
   <ProgressConflictAlert entries={conflicts} onOpen={openProgress}/>
   {config&&pendingSyncBooks.length>0&&section==='library'&&<details className="sync-attention">
    <summary>{pendingSyncBooks.length} 本待同步{!online||nasReachable===false?'，已保存到本机':''}</summary>
-   <ul>{pendingSyncBooks.map(entry=><li key={entry.key}>{entry.book.title}</li>)}</ul>
+   <ul>{pendingSyncBooks.map(entry=><li key={entry.key}><span className="book-title-preview">{entry.book.title}</span></li>)}</ul>
    <button disabled={!online||!!busy} onClick={()=>void sync(true)}>重新同步</button>
    <a href="/settings.html#connection">连接设置</a>
   </details>}
@@ -606,7 +646,7 @@ function OfflineApp(){
   {local&&records.length>books.length&&<details className="offline-panel">
    <summary>已保留阅读记录 · {records.length-books.length} 本</summary>
    {records.filter(entry=>entry.released).map(entry=><p key={entry.key}>
-    <button className="text-button" onClick={()=>setContext(entry)}>{entry.book.title}</button>
+    <button className="text-button" onClick={()=>setContext(entry)}><span className="book-title-preview">{entry.book.title}</span></button>
     {entry.local?' · 重新导入同一原件':' · 从 NAS 重新下载'}
    </p>)}
   </details>}

@@ -69,9 +69,13 @@
  .reader-desk .reader-footer .reader-page-form{gap:3px}
  .reader-desk .reader-footer .reader-page-form:not(:focus-within) .page-jump-submit{display:none}
 }
+@media(max-width:760px),(max-height:480px){
+ /* Cap unusually large source gaps before applying the reader's paragraph preference. */
+ .reader-refined .text-page-content{--source-gap-limit:1.25em}
+}
 @media(max-height:480px){
  .reader-desk.reader-refined .settings-panel{max-height:100%;border-radius:0}
- .reader-refined .reading-text.text-page-content{padding-block:12px}
+ .reader-refined .reading-text.text-page-content{padding-block:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-bottom))}
 }
 
 .reader-refined .text-page-content .md-table{border-collapse:collapse;width:100%;table-layout:fixed;line-height:1.55;margin:.55em 0 1em;font-size:.9em;color:inherit}

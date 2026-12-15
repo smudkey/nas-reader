@@ -1,4 +1,19 @@
 export function installReaderCompatibility(workerPolyfills) {
+ // Streamed books use the installed NAS web UI, which can predate the APK.
+ // Keep its first paragraph and landscape insets aligned with the measuring columns.
+ if(typeof document!=='undefined'&&location.hash.startsWith('#/read/')){
+  const alignPages=()=>{
+   const style=document.createElement('style');
+   style.textContent=`
+    .text-page-content>:first-child:is(.text-source-paragraph,.text-reflow-list,.text-reflow-quote,.text-reflow-code,.text-reflow-heading){margin-top:0!important}
+    @media(max-height:480px){
+     .reader-refined .reading-text.text-page-content{padding-block:max(12px,env(safe-area-inset-top)) max(12px,env(safe-area-inset-bottom))!important}
+    }`;
+   document.head?.append(style);
+  };
+  if(document.head)alignPages();
+  else document.addEventListener('readystatechange',alignPages,{once:true});
+ }
  const c=globalThis.crypto;
  if(c&&typeof c.randomUUID!=='function'&&typeof c.getRandomValues==='function'){
   Object.defineProperty(c,'randomUUID',{configurable:true,writable:true,value(){

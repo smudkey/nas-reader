@@ -32,18 +32,33 @@ final class OfflineNasTransport {
     private final Context context;
     private final URI origin;
 
+    private final String mode;
+    private final boolean explicit;
+
     OfflineNasTransport(Context context) {
-        this(context, savedOrigin(context));
+        NasProfiles profiles = new NasProfiles(context);
+        this.context = context;
+        origin = profiles.active();
+        mode = profiles.mode();
+        explicit = false;
     }
 
-    OfflineNasTransport(Context context, URI origin) {
+    OfflineNasTransport(Context context, URI origin, String mode) {
         this.context = context;
         this.origin = origin;
+        this.mode = mode;
+        explicit = true;
     }
 
-    private static URI savedOrigin(Context context) {
-        String stored = context.getSharedPreferences("nas-reader", Context.MODE_PRIVATE).getString("origin", "");
-        return stored == null || stored.isEmpty() ? null : NasOrigin.parse(stored, stored.startsWith("http://"));
+    private String pendingSession;
+    JSONObject identityWithSession(String session) throws Exception {
+        pendingSession=session;
+        try { return identity(false); }
+        finally { pendingSession=null; }
+    }
+
+    JSONObject identity(boolean quick) throws Exception {
+        return request("/api/mobile/identity", null, quick).getJSONObject("value");
     }
 
     String login(String username, String password) throws Exception {
@@ -78,6 +93,14 @@ final class OfflineNasTransport {
     }
 
     JSObject request(String path, JSONObject body) throws Exception {
+        return request(path,body,false);
+    }
+
+    private JSObject request(String path, JSONObject body, boolean quick) throws Exception {
+        if (NasOrigin.PUBLIC.equals(mode) && body!=null && ("/api/mobile/import".equals(path)
+                || "/api/mobile/sync".equals(path) || "/api/mobile/pdf-text".equals(path)
+                || path!=null && BOOK_COVER.matcher(path).matches()))
+            throw new OfflineError("公网 HTTP 暂停自动上传和同步。",403);
         boolean reorder = path != null && SHELF_ORDER.matcher(path).matches() && body != null;
         boolean editBook = path != null && BOOK_METADATA.matcher(path).matches() && body != null;
         boolean cover = path != null && BOOK_COVER.matcher(path).matches();
@@ -87,6 +110,7 @@ final class OfflineNasTransport {
             throw new OfflineError("不支持此书库操作。", 400);
         HttpURLConnection conn = open(path);
         try {
+            if (quick) { conn.setConnectTimeout(1500); conn.setReadTimeout(1500); }
             if (cover) {
                 if (body == null) conn.setConnectTimeout(2500);
                 conn.setReadTimeout(body == null ? 4000 : 25000);
@@ -106,6 +130,8 @@ final class OfflineNasTransport {
                 copy(input, buffer, cover ? 160_000L : JSON_LIMIT, cover ? 15_000L : 120_000L);
                 JSObject result = new JSObject();
                 result.put("value", new JSONTokener(new String(buffer.toByteArray(), StandardCharsets.UTF_8)).nextValue());
+                if (!explicit && "/api/mobile/identity".equals(path))
+                    new NasProfiles(context).checkIdentity(origin, mode, result.getJSONObject("value"));
                 return result;
             }
         } finally { conn.disconnect(); }
@@ -158,7 +184,7 @@ final class OfflineNasTransport {
 
     private HttpURLConnection open(String path) throws Exception {
         if (origin == null) throw new OfflineError("请先连接 NAS 并登录书库。", 401);
-        String cookie = sessionCookie(CookieManager.getInstance().getCookie(origin + path));
+        String cookie = sessionCookie(pendingSession!=null?pendingSession:CookieManager.getInstance().getCookie(origin + path));
         if (cookie == null) throw new OfflineError("请先连接 NAS 并登录书库。", 401);
         HttpURLConnection conn = connection(path);
         conn.setRequestProperty("Cookie", cookie);
@@ -166,7 +192,9 @@ final class OfflineNasTransport {
     }
 
     private HttpURLConnection connection(String path) throws Exception {
-        HttpURLConnection conn = (HttpURLConnection) origin.resolve(path).toURL().openConnection();
+        if (!explicit && !origin.toString().equals(new NasProfiles(context).origin()))
+            throw new OfflineError("连接已更改，请重新打开书库。",409);
+        HttpURLConnection conn = NasProfiles.connect(context,origin,mode,path);
         conn.setInstanceFollowRedirects(false);
         conn.setConnectTimeout(5000);conn.setReadTimeout(10000);conn.setUseCaches(false);
         conn.setRequestProperty("X-Requested-With", "NASReader");

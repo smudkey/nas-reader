@@ -40,6 +40,10 @@ view.addEventListener('change',event=>{if(event.target.checked)saveLibraryView(e
 const taskButton=document.querySelector('#nas-tasks'),taskStatus=document.querySelector('#nas-tasks-status');
 const backupButton=document.querySelector('#nas-backup'),backupStatus=document.querySelector('#nas-backup-status');
 const android=Capacitor.getPlatform()==='android';
+if(android){
+ form.hidden=true;
+ import('./NasConnection.jsx').then(m=>m.mountConnection(form,reader,check)).catch(()=>{badge.textContent='无法加载连接设置，请重新打开。';});
+}
 let configuredOrigin='';
 taskStatus.textContent='先设置 NAS 地址。';
 if(!android)backupStatus.textContent='请在系统浏览器打开对应的 NAS 书库地址，再进入「设置 → 备份与恢复」。';
@@ -66,7 +70,7 @@ async function check(load=false){
  if(!Capacitor.isNativePlatform())return;
  const ticket=++checking;
  try{
-  const {origin}=await reader.getProfile();
+  const {origin,temporary,mode}=await reader.getProfile();
   if(ticket!==checking)return;
   if(origin!==configuredOrigin||!origin){
    taskStatus.textContent=origin?'':'先设置 NAS 地址。';
@@ -74,7 +78,12 @@ async function check(load=false){
   }
   configuredOrigin=origin;taskButton.disabled=!origin;
   backupButton.disabled=!android||!origin;
-  if(load&&origin&&!address.value)fill(origin);
+  if(temporary){
+   taskButton.disabled=backupButton.disabled=true;
+   taskStatus.textContent=backupStatus.textContent='公网 HTTP 临时连接不支持管理操作。';
+   label('临时连接 · 暂停同步','unavailable');return;
+  }
+  if(!android&&load&&origin&&!address.value)fill(origin);
   if(!origin){label('尚未设置');return;}
   label('检查登录状态…');
   const {value:identity}=await reader.offlineRequest({path:'/api/mobile/identity'});
@@ -85,8 +94,9 @@ async function check(load=false){
   }
   taskButton.disabled=personal;backupButton.disabled=personal||!android;
   if(personal){taskStatus.textContent='扫描与上传由管理员操作。';backupStatus.textContent='仅管理员可维护公共书库。';}
-  label('已登录 · '+(identity.username||'admin')+(personal?'（读者）':'（管理员）'),'connected');
-  import('./offline-client.mjs').then(module=>module.syncOffline()).catch(()=>{});
+  const via={lan:'家庭局域网',tailscale:'Tailscale 专网',https:'HTTPS'}[mode];
+  label((via?'当前连接：'+via:'已登录')+' · '+(identity.username||'admin')+(personal?'（读者）':'（管理员）'),'connected');
+  if(location.hash!=='#connection')import('./offline-client.mjs').then(module=>module.syncOffline()).catch(()=>{});
  }catch(error){
   if(ticket===checking){const needsLogin=String(error.code)==='401';label(needsLogin?'尚未登录':'暂不可用',needsLogin?'local':'unavailable');}
  }

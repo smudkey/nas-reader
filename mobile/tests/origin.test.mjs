@@ -21,3 +21,17 @@ test('credentials, private share links, URL ambiguities and other schemes are re
  const parse=policy.parseNasOrigin;
  for(const address of ['https://u:p@nas.local','https://@nas.local','https://nas.local/library','https://nas.local/?token=key','https://nas.local/#/read','https://nas.local:99999','file:///etc/passwd','javascript:alert(1)','https://nas.local\\@example.net','//example.net','https://nas.local./','https://%6eas.local','https://nas.local:/'])assert.throws(()=>parse(address,true),address);
 });
+
+test('Android separates LAN, tailnet, TLS and explicit public HTTP',()=>{
+ const parse=policy.parseNasOrigin;
+ assert.equal(parse('192.168.1.2:8765','lan'),'http://192.168.1.2:8765');
+ for(const host of ['100.64.0.1','100.127.255.254','[fd7a:115c:a1e0::7]','my-nas','books.home.ts.net']){
+  assert.equal(parse(host+':8765','tailscale'),'http://'+host+':8765');
+  for(const mode of ['lan','public','https'])assert.throws(()=>parse('http://'+host,mode));
+ }
+ for(const host of ['100.63.255.255','100.128.0.1','[fd7a:115c:a1e1::1]','nas.example.org','localhost','10.0.0.1'])
+  assert.throws(()=>parse(host,'tailscale'));
+ assert.equal(parse('books.example.org:8765','public'),'http://books.example.org:8765');
+ for(const host of ['127.0.0.1','10.0.0.1','nas.local','[::1]','example.ts.net','https://example.com','169.254.1.2'])
+  assert.throws(()=>parse(host,'public'));
+});

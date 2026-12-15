@@ -38,7 +38,21 @@ function readingSpeech(text,rate,signal,language,render){
  return native.speakReadingChunk({id,text,rate,language,voiceId:render?.voiceId??'',pitch:render?.pitch??1}).finally(()=>signal.removeEventListener('abort',stop));
 }
 const request=async(path,body)=> (await native.offlineRequest({path,...(body===undefined?{}:{body})})).value;
-export const profile=async()=> (await native.getProfile()).origin||'';
+const storageKey=p=>p.storageOrigin||p.origin||'';
+export const profile=async()=>storageKey(await native.getProfile());
+export async function importOrigin(){
+ const p=await native.getProfile();
+ return p.temporary?'':storageKey(p);
+}
+let selecting,lastSelection=0;
+export async function selectConnection(force=false){
+ if(Capacitor.getPlatform()!=='android'||running||ordering||pdfBackground)return;
+ if(selecting)return selecting;
+ if(!force&&Date.now()-lastSelection<10000)return;
+ lastSelection=Date.now();
+ selecting=native.selectConnection().finally(()=>{selecting=null;});
+ return selecting;
+}
 export async function nasDiscovery(source,path,body){
  if(!source?.capabilities?.includes('discovery'))throw new Error('当前 NAS 版本暂不支持此功能，请使用本机模式。');
  if(source.origin!==await profile())throw new Error('NAS 地址已变化，请刷新。');
@@ -72,7 +86,7 @@ export async function nasOverview(origin){
  const [about,library,who]=await Promise.all([request('/api/about'),request('/api/catalog/summary').catch(()=>request('/api/books')),identity()]);
  if(origin!==await profile())throw new Error('NAS 地址已切换，请重新打开详情。');
  const books=library.books??[];
- const result={origin,username:who.username,role:who.role,service:about.name,version:about.version,checkedAt:Date.now(),counts:{
+ const result={origin:(await native.getProfile()).origin,username:who.username,role:who.role,service:about.name,version:about.version,checkedAt:Date.now(),counts:{
   books:library.counts?.books??books.length,files:library.counts?.files??books.reduce((sum,b)=>sum+b.versions.length,0),
   reading:library.counts?.reading??books.filter(book=>book.status==='reading').length,
   finished:library.counts?.finished??books.filter(book=>book.status==='finished').length,
@@ -431,7 +445,7 @@ async function exchangePdfBook(entry,origin,info,preferred,upload){
 export async function prepareNasPdfText(entry,page){
  if(!offlineActive()||!navigator.onLine)return;
  const inspect=async()=>{
-  const origin=await profile();
+  const origin=await importOrigin();
   if(!origin||!allowedPdf(entry,origin))return;
   return exchangePdfBook(entry,origin,await identity(),page,false);
  };
@@ -548,7 +562,9 @@ async function syncImport(entry,origin,info){
 async function synchronize(pull,activeReader,exitedKey){
  await ordering?.catch(()=>{});
  if(!offlineActive()||!navigator.onLine)return {message:'当前离线，已保存本机记录。',reachable:false};
- const origin=await profile();
+ const p=await native.getProfile();
+ if(p.temporary)return {message:pull?'公网 HTTP 不同步，请改用家庭局域网、Tailscale 或 HTTPS。':''};
+ const origin=storageKey(p);
  if(!origin)return {message:pull?'尚未设置 NAS。图书和阅读记录已保存在本机。':''};
  const books=(await cachedBooks()).filter(book=>!book.released||!book.local||book.state.syncTarget);
  const candidate=books.filter(book=>pull||book.key===exitedKey||hasChanges(book.state));

@@ -1,0 +1,79 @@
+.nas-settings,.nas-settings .settings-sheet{background:transparent;border:0}
+.nas-settings .settings-detail-heading{padding:0 0 10px;background:none;border:0}
+.nas-settings .settings-detail-heading p,.nas-settings .settings-group-heading h3{display:none}
+.nas-settings .settings-sheet{padding:0}
+.nas-settings .settings-group-heading{margin:0 0 10px}
+.nas-connect{font-size:.89rem}
+.nas-connect fieldset{padding:0;border:0;margin:0;min-width:0}
+.nas-connect svg{flex:none;width:18px;height:18px;stroke-width:1.7}
+.nas-connect button:not(.primary,.secondary){display:flex;align-items:center;justify-content:center;color:var(--accent);background:none;border:0;padding:0;min-height:44px;gap:5px;cursor:pointer}
+.nas-connect button:disabled{opacity:.6;cursor:default}
+.nas-connect button:active{filter:brightness(.84)}
+.nas-card{background:white;border:1px solid #dbe4f3;border-radius:14px;overflow:hidden}
+.nas-card+.nas-card{margin-top:13px}
+.nas-connect .nas-switch,.nas-connect .nas-method{width:100%;text-align:left;gap:10px!important}
+.nas-connect button.nas-switch{padding:12px 14px;border-bottom:1px solid #edf1f8}
+.nas-switch i,.nas-method i{flex:none;display:grid;place-items:center;width:34px;height:34px;border-radius:10px;background:#eaf0ff}
+[data-mode=public] .nas-switch i,.nas-method[data-mode=public] i{color:#a1540a;background:#fff0da}
+.nas-connect strong{font-size:1rem;color:var(--ink)}
+.nas-switch span,.nas-fields small,.nas-fields header,.nas-sheet header,.nas-auto{display:flex;align-items:center;gap:4px}
+.nas-switch span,.nas-fields small{margin-left:auto;font-size:.8rem;white-space:nowrap}
+.nas-route{display:grid;grid-template-columns:64px 1fr 86px 1fr 64px;padding:14px 6px 4px;background:linear-gradient(#f7faff,#fff);color:#445b7c}
+.nas-route span{display:grid;justify-items:center;gap:5px;font-size:.74rem}
+.nas-route svg{width:26px;height:26px}
+.nas-route span:nth-child(3) svg{color:var(--accent)}
+.nas-route b{height:1px;border-top:2px dashed #bdcfea;margin-top:13px}
+.nas-route[data-ready=true] b{border-top:2px solid #10a685}
+.nas-route[data-ready=true] svg{color:#047c5f}
+[data-mode=public] .nas-route svg{color:#ac560a}
+.nas-fields{padding:0 14px 14px}
+.nas-fields header,.nas-sheet header,.nas-auto{justify-content:space-between}
+.nas-fields header{min-height:46px}
+.nas-fields label{display:block;font-weight:650;font-size:.865rem}
+.nas-fields small,.nas-sheet small{color:var(--sub)}
+.nas-fields small svg{width:15px}
+.nas-fields header button{font-size:.82rem}
+.nas-input{display:flex;align-items:center;min-height:46px;border-radius:9px;border:1px solid #c5d3e8;padding-left:11px;gap:6px;color:#536b91}
+.nas-input:focus-within{border-color:var(--accent);box-shadow:0 0 0 2px var(--tint)}
+.nas-input input{flex:1;width:0;min-width:0;color:var(--ink);border:0;background:none;padding:9px 0;font-size:.94rem;outline:none}
+.nas-input button{width:42px}
+.nas-input button svg{color:#536b91}
+.nas-fields>label+.nas-input{margin:5px 0 10px}
+.nas-actions{display:grid;margin-top:15px;grid-template-columns:auto 1fr;gap:9px}
+.nas-actions button,.nas-sheet .primary,.nas-sheet .secondary{min-height:46px}
+.nas-connect button.nas-local{width:100%;color:#435c81;min-height:60px}
+.nas-fields label.nas-auto{display:flex;min-height:46px;font-size:.94rem}
+.nas-auto input{appearance:none;position:relative;width:42px;height:24px;border-radius:18px;background:#a7b5c9;margin:0}
+.nas-auto input:checked{background:var(--accent)}
+.nas-auto input:before{content:"";position:absolute;left:3px;top:3px;width:18px;height:18px;border-radius:50%;background:white}
+.nas-auto input:checked:before{left:21px}
+.nas-sheet{max-width:640px;width:100%;border:0;border-radius:22px 22px 0 0;max-height:94dvh;padding:0;margin:auto auto 0;color:var(--ink);overscroll-behavior:contain}
+.nas-sheet::backdrop{background:#0e203657}
+.nas-sheet>div{padding:10px 19px calc(22px + env(safe-area-inset-bottom))}
+.nas-sheet>div:before{display:block;content:"";background:#d7e0ef;width:36px;height:4px;border-radius:4px;margin:0 auto}
+.nas-sheet h3{font-size:1.09rem}
+.nas-sheet header button{width:44px;margin-right:-10px}
+.nas-sheet p{font-size:.85rem;line-height:1.6;color:var(--sub)}
+.nas-sheet button.nas-method{padding:15px 0;border-top:1px solid #e4ebf6}
+.nas-method span{flex:1}
+.nas-method small{display:block;margin-top:5px;font-size:.76rem}
+.nas-method[aria-pressed=false]>svg{color:#9aabc5}
+.nas-sheet .primary,.nas-sheet .secondary{width:100%;margin-top:12px}
+.nas-target{display:block;overflow-wrap:anywhere}
+.nas-connect .nas-hint{display:flex;align-items:flex-start;gap:7px;border-radius:8px;padding:10px;background:#eef4ff;font-size:.79rem;line-height:1.6;color:#345583;margin:10px 0 0}
+.nas-hint svg{margin-top:1px;width:16px}
+.nas-connect .nas-hint:is([data-state=ok],[data-state=saved]){background:#e9f7f2;color:#006848}
+.nas-connect[data-mode=public] .nas-hint,.nas-connect .nas-hint[data-state=warn]{background:#fff3df;color:#974507}
+.nas-connect .nas-hint[data-state=error]{color:#962f32;background:#fff0ee}
+@media(max-width:355px){.nas-switch strong{font-size:.88rem}.nas-connect button.nas-switch{gap:6px!important;padding:9px}.nas-fields{padding-inline:10px}}
+
+body:has(.nas-settings:not([hidden])) .settings-app-header{display:none}
+.settings-shell:has(.nas-settings:not([hidden])){padding-top:calc(15px + env(safe-area-inset-top))}
+.settings-shell:has(.nas-settings:not([hidden])) .settings-back{position:absolute;z-index:1;margin:0;inset-inline-start:auto}
+.nas-settings .settings-detail-heading{justify-content:center;min-height:44px;padding:0}
+.nas-settings .settings-detail-heading h2{font-size:1.1rem}
+.nas-settings .settings-detail-heading>span{display:none}
+.nas-settings .settings-group-heading{justify-content:center;margin:3px 0 12px}
+.nas-settings #nas-status{max-width:100%;overflow-wrap:anywhere}
+.nas-settings:has([data-mode=public].nas-connect) .settings-sync{display:none}
+.nas-settings .settings-sync{margin:10px 0}

@@ -2,9 +2,9 @@
 
 NAS 书库是一款自托管的私人电子书管理与阅读工具。把 NAS 上的藏书整理成可搜索的书库，在电脑、平板或手机上阅读；Android 客户端也可独立使用，导入或下载的书断网照样能读。
 
-**当前版本：1.2.18 · 作者：Dong Kuifeng**
+**当前版本：1.2.18 修订版 2 · Android 构建号 43 · 作者：Dong Kuifeng**
 
-[下载 Android APK](https://github.com/smudkey/nas-reader/releases/download/v1.2.18/nas-reader-android-1.2.18.apk) · [查看发行说明与 SHA-256](https://github.com/smudkey/nas-reader/releases/tag/v1.2.18) · [部署和构建](docs/install-and-build.md)
+[下载 Android APK](https://github.com/smudkey/nas-reader/releases/download/v1.2.18-r2/nas-reader-android-1.2.18.apk) · [查看发行说明与 SHA-256](https://github.com/smudkey/nas-reader/releases/tag/v1.2.18-r2) · [部署和构建](docs/install-and-build.md)
 
 ![NAS 书库网页版首页，展示最近阅读、全部图书和真实封面缩略图](docs/screenshots/library.png)
 
@@ -21,6 +21,7 @@ NAS 书库是一款自托管的私人电子书管理与阅读工具。把 NAS �
 
 ## 1.2.18 使用指南
 
+- [Android 连接与同步](mobile/README.md#连接)：在家优先使用家庭局域网，外出可通过 Tailscale 专网或 HTTPS 连接。在「我的书库」顶部下拉可刷新书目并同步进度和笔记。
 - [多用户与文本检索](docs/reader-accounts.md)：管理员可添加独立读者账号，个人进度、书单、笔记与统计分别保存。
 - [目录与导入](docs/import-workflow.md)：从已授权的根目录立即扫描，查看进度、异常和归档，设置定时扫描。
 - [智能书单、全文搜索和阅读报告](docs/discovery-and-reports.md)：按规则筛选图书，从搜索结果定位正文。
@@ -50,7 +51,7 @@ NAS 书库是一款自托管的私人电子书管理与阅读工具。把 NAS �
 2. **下载源码并创建配置。** 在 NAS 上选择存放项目的目录，执行：
 
    ```sh
-   git clone --branch v1.2.18 https://github.com/smudkey/nas-reader.git
+   git clone --branch v1.2.18-r2 https://github.com/smudkey/nas-reader.git
    cd nas-reader
    cp .env.example .env
    ```

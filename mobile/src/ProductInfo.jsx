@@ -24,7 +24,7 @@ export default function ProductInfo({origin,onClose}){
   <dl className="offline-info-fields"><div><dt>手机版本</dt><dd>{version}</dd></div><div><dt>产品作者</dt><dd>{author}</dd></div></dl>
   <h3>NAS 信息</h3>
   <dl className="offline-info-fields"><div><dt>用户</dt><dd role="status">{status}</dd></div>
-   <div><dt>书库地址</dt><dd>{origin||'尚未设置'}</dd></div>
+   <div><dt>书库地址</dt><dd>{summary?.origin||origin||'尚未设置'}</dd></div>
    {summary?.version&&<div><dt>NAS 书库版本</dt><dd>{summary.version}</dd></div>}</dl>
   <h3>NAS 藏书统计</h3>
   {summary?<><dl className="offline-info-counts">{[[summary.counts.books,'图书'],[summary.counts.files,'文件'],

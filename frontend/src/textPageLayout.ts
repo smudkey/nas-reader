@@ -59,12 +59,16 @@ function sameGroup(left:StructuredTextBlock|undefined,right:StructuredTextBlock|
  return !!left&&!!right&&left.kind===right.kind&&left.group===right.group&&left.section===right.section&&(left.kind!=='heading'||left.level===right.level);
 }
 
+function sourceGap(block:StructuredTextBlock,value:number){
+ return block.kind==='paragraph'&&value>0?`min(${value}em, var(--source-gap-limit, 6em))`:`${value}em`;
+}
+
 function styleWrapper(element:HTMLElement,target:HTMLElement,blocks:readonly StructuredTextBlock[],slice:TextSlice){
  const block=blocks[slice.block],continued=slice.start>0||sameGroup(blocks[slice.block-1],block);
  const endsGroup=slice.end===block.text.length&&!sameGroup(block,blocks[slice.block+1]);
  element.style.fontSize=`${block.fontScale??1}em`;
- element.style.marginTop=`${continued?0:block.spaceBefore??0}em`;
- element.style.marginBottom=`calc(${endsGroup?block.spaceAfter??.8:0}em * var(--paragraph-scale,1))`;
+ element.style.marginTop=sourceGap(block,continued?0:block.spaceBefore??0);
+ element.style.marginBottom=`calc(${sourceGap(block,endsGroup?block.spaceAfter??.8:0)} * var(--paragraph-scale,1))`;
  element.style.textIndent='0';
  if(block.align)element.style.textAlign=block.align;
  if(block.insetStart)element.style.marginInlineStart=`min(${block.insetStart}em, 12%)`;
@@ -87,11 +91,19 @@ function paintSlices(target:HTMLElement,blocks:readonly StructuredTextBlock[],ma
  const fragment=target.ownerDocument.createDocumentFragment();
  const doc=target.ownerDocument;
  let wrapper:HTMLElement|undefined,previous:TextSlice|undefined,lastVisible:TextSlice|undefined,hasVisible=false,wrapperScale=1;
- const finish=()=>{if(wrapper&&!hasVisible)wrapper.style.display='none';};
+ // At a column break the browser discards the leading margin. A detached
+ // page must do the same, including when it starts with hidden Markdown syntax.
+ let atTop=true;
+ const finish=()=>{
+  if(!wrapper)return;
+  if(!hasVisible){wrapper.style.display='none';return;}
+  if(atTop)wrapper.style.marginTop='0';
+  atTop=false;
+ };
  for(const slice of slices){
   const block=blocks[slice.block],row=block.markdown?.row;
   if(row){
-   finish();wrapper=undefined;previous=undefined;
+   finish();atTop=false;wrapper=undefined;previous=undefined;
    const last=fragment.lastElementChild;
    const table=last?.tagName==='TABLE'&&(last as HTMLElement).dataset.group===row.key?
     last as HTMLTableElement:doc.createElement('table');
@@ -151,7 +163,7 @@ function paintSlices(target:HTMLElement,blocks:readonly StructuredTextBlock[],ma
    styleWrapper(wrapper,target,blocks,slice);fragment.append(wrapper);
   }else{
    const endsGroup=slice.end===block.text.length&&!sameGroup(block,blocks[slice.block+1]);
-   wrapper!.style.marginBottom=`calc(${endsGroup?block.spaceAfter??.8:0}em * var(--paragraph-scale,1))`;
+   wrapper!.style.marginBottom=`calc(${sourceGap(block,endsGroup?block.spaceAfter??.8:0)} * var(--paragraph-scale,1))`;
   }
   if(lastVisible&&!block.hidden){
     const before=blocks[lastVisible.block].text.slice(lastVisible.start,lastVisible.end),after=block.text.slice(Math.max(slice.start,visiblePrefix(block)),slice.end);

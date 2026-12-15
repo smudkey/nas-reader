@@ -15,9 +15,14 @@
 .library .recent-reading-info{gap:7px}
 .library .recent-reading-info h3{font-size:16px}
 .library .recent-reading-meter progress,.detail-meter progress,.shelf-percent progress{accent-color:var(--reading-green);height:7px}
-.library .recent-reading .recent-reading-resume,.offline-shelf .offline-recent .offline-read{display:inline-flex;white-space:nowrap;border:1px solid #d7e2f6;color:#194eab;background:#fff;font-weight:600}
-.library .recent-reading-card:first-child .recent-reading-resume,.offline-shelf .offline-recent li:first-child .offline-read{background:var(--primary);color:white;border-color:var(--primary)}
-.library .recent-reading-card .recent-reading-resume:hover,.offline-shelf .offline-recent .offline-read:active{background:#173f98;color:white}
+.library .recent-reading button.recent-reading-resume,.offline-shelf .offline-recent button.offline-read{
+ display:inline-flex;align-items:center;justify-content:center;box-sizing:border-box;white-space:nowrap;
+ min-height:46px;padding-block:6px;gap:7px;border-radius:8px;font-size:14px;line-height:1.4;font-weight:600;
+ border:1px solid var(--primary);background:var(--primary);color:#fff
+}
+.library .recent-reading button.recent-reading-resume:is(:hover,:active),.offline-shelf .offline-recent button.offline-read:active{
+ background:#173f98;border-color:#173f98
+}
 .library .compact-filters{display:none}
 .library .library-results-heading{gap:8px;flex-wrap:wrap;margin:0 0 12px}
 .library .library-results-heading .row{gap:4px;flex-wrap:nowrap}
@@ -71,7 +76,7 @@
 .offline-shelf .offline-recent:not(.offline-reading-list) .cover strong{font-size:9px}
 .offline-shelf .offline-recent:not(.offline-reading-list) .offline-read{width:auto;margin:0;flex:none;padding-inline:10px;gap:5px}
 .offline-shelf .offline-recent:not(.offline-reading-list) .offline-book-title>div:last-child strong{font-size:15px}
-.offline-shelf .offline-recent:not(.offline-reading-list) .offline-book-title .cover.small strong{font-size:9px;-webkit-line-clamp:3}
+.offline-shelf .offline-recent:not(.offline-reading-list) .offline-book-title .cover.small strong{font-size:9px;-webkit-line-clamp:2}
 .offline-shelf .offline-recent:not(.offline-reading-list) ul,.library .recent-reading ul{
  scroll-snap-type:x mandatory;scrollbar-width:none;padding:3px;margin-inline:-3px
 }
@@ -83,10 +88,12 @@
  .library .recent-reading-card{flex:0 0 min(92%,390px);scroll-snap-align:start;padding:10px;gap:8px;grid-template-columns:minmax(0,1fr) auto;align-items:center;grid-template-rows:auto}
  .library .recent-reading-card:only-child{flex-basis:100%}
  .library .recent-reading-info{gap:4px}
- .library .recent-reading-info h3{font-size:15px;-webkit-line-clamp:1}
+ .library .recent-reading-info h3{font-size:15px;-webkit-line-clamp:2}
  .library .recent-reading-status{font-size:12px}
  .library .recent-reading .cover.small{width:44px;height:60px}
- .library .recent-reading .recent-reading-resume{min-width:0;padding-inline:9px;gap:5px}
+ .library .recent-reading button.recent-reading-resume,.offline-shelf .offline-recent button.offline-read{
+  width:auto;min-width:7.7em;min-height:44px;padding-inline:9px;gap:5px;font-size:13px
+ }
 }
 @media(max-width:760px){
  .library .recent-reading{margin:0 0 10px;padding:0 0 12px}
@@ -111,6 +118,7 @@
 }
 @media(max-width:370px){
  .library .recent-reading .recent-reading-resume svg,.offline-shelf .offline-recent .offline-read svg{display:none}
+ .library .recent-reading button.recent-reading-resume,.offline-shelf .offline-recent button.offline-read{min-width:5.8em}
  .library .book-card .book-bottom>span{font-size:10px}
  .library .book-grid{gap:12px}
 }
@@ -137,4 +145,28 @@
  .app-shell .sidebar-shelf-heading{padding:0 0 0 10px;grid-template-columns:minmax(0,1fr) 36px 38px;gap:2px}
  .app-shell .sidebar-shelf-heading h2{white-space:nowrap;font-size:16px}
  .app-shell .sidebar-shelf-action{padding-inline:2px;min-width:0}
+}
+
+
+/* Clamp only the title: progress, author and actions retain their own space. */
+.book-title-preview,
+.offline-add-list strong,
+.offline-progress-list strong,
+.offline-shelf .offline-cover-slot .cover.small>strong,
+.offline-info-dialog .cover.small>strong,
+.offline-shelf .wishlist-info>strong,
+.offline-shelf .review-ranking strong,
+.offline-shelf .discovery-dialog .smart-row strong{
+ display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;
+ min-width:0;max-width:100%;overflow:hidden;white-space:normal;overflow-wrap:anywhere;
+}
+@media(max-width:760px){
+ .library-list-book,.shelf-table-title,.collection-resume>div{min-width:0}
+ .library-list-book>span,.collection-book-title>:is(a,strong),.collection-resume h2>a,
+ .discovery-dialog .smart-row strong,.discovery-dialog .passage-list button>strong,
+ .shelf-order-title strong,.wishlist-info>strong,.review-ranking strong,
+ .library .cover>strong,.app-shell .collection-cover .cover.small>strong{
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;
+  min-width:0;max-width:100%;overflow:hidden;white-space:normal;overflow-wrap:anywhere;
+ }
 }

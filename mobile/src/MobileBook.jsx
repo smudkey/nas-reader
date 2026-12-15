@@ -33,7 +33,7 @@ export function BookTitle({book,subtitle,onDetail,onHold,copy,source,showCover=t
   onContextMenu={event=>{if(onHold){event.preventDefault();if(Date.now()>suppress.current)context();}}}
   onKeyDown={event=>{if(onHold&&(event.key==='ContextMenu'||event.shiftKey&&event.key==='F10')){event.preventDefault();context();}}}
   onClick={()=>{if(Date.now()>suppress.current)onDetail();}}>
-  {showCover&&<MobileCover book={book} copy={copy} source={source}/>}<div><strong>{book.title}</strong>{subtitle&&<p>{subtitle}</p>}</div>
+  {showCover&&<MobileCover book={book} copy={copy} source={source}/>}<div><strong className="book-title-preview">{book.title}</strong>{subtitle&&<p>{subtitle}</p>}</div>
  </button>;
 }
 
@@ -119,6 +119,28 @@ function BookTextProgress({entry}){
   <progress max={100} value={percent} aria-label="文字重排完成百分比"/>
  </section>;
 }
+// Measure only the open detail view. Library rows wrap in CSS without layout reads.
+function DetailTitle({title}){
+ const text=useRef(null);
+ const [expanded,setExpanded]=useState(false),[clipped,setClipped]=useState(false);
+ useEffect(()=>{
+  if(expanded)return;
+  const node=text.current;
+  const measure=()=>setClipped(node.scrollHeight>node.clientHeight+1);
+  measure();
+  if(!window.ResizeObserver)return;
+  const observer=new ResizeObserver(measure);
+  observer.observe(node);
+  return ()=>observer.disconnect();
+ },[expanded,title]);
+ return <div className="offline-detail-name">
+  <strong ref={text} className={expanded?'':'book-title-preview'}>{title}</strong>
+  {clipped&&<button type="button" className="text-button" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>
+   {expanded?'收起书名':'展开书名'}
+  </button>}
+ </div>;
+}
+
 export function BookDetails({book,version,copy,source,ocrActive,editScope,onSave,onRead,onClose,onFacet,onDownload,downloading}){
  const [editor,setEditor]=useState(null),[saving,setSaving]=useState(false);
  const [coverEditor,setCoverEditor]=useState(false);
@@ -130,7 +152,7 @@ export function BookDetails({book,version,copy,source,ocrActive,editScope,onSave
   onClose={()=>{if(!saving){if(coverEditor)setCoverEditor(false);else if(editor)setEditor(null);else onClose();}}}>
   {coverEditor?<MobileCoverEditor book={book} copy={copy} source={source} version={version} scope={editScope} saving={saving} setSaving={setSaving} onSaved={()=>setCoverEditor(false)} onCancel={()=>setCoverEditor(false)}/>:
    editor?<BookInfoEditor editor={editor} saving={saving} setSaving={setSaving} onSaved={()=>setEditor(null)} onCancel={()=>setEditor(null)}/>:<>
-  <div className="offline-detail-title"><MobileCover book={book} copy={copy} source={source}/><div><strong>{book.title}</strong>
+  <div className="offline-detail-title"><MobileCover book={book} copy={copy} source={source}/><div><DetailTitle key={book.title} title={book.title}/>
    {book.author&&<FacetLinks book={book} kind="author" onPick={onFacet}/>}
    <small>{[version?.format?.toUpperCase(),copy?'可离线阅读':'NAS 图书',reading.label].filter(Boolean).join(' · ')}</small>
    {reading.percent!=null&&<div className="detail-meter"><progress aria-label="阅读进度" max={100} value={reading.percent}/>{reading.percent}%</div>}</div></div>
