@@ -90,6 +90,8 @@
 .reader-edge-next {right:20px}
 .reading-stage:hover .reader-edge,.reader-edge:focus-visible {opacity:.85}
 .reading-stage .reader-edge:disabled {opacity:0;pointer-events:none}
+/* Keep the dismissal tap out of the page-turn handlers and EPUB iframe. */
+.reader-refined .reading-stage .reader-settings-dismiss {position:absolute;inset:0;z-index:15;width:100%;height:100%;padding:0;border:0;background:transparent;cursor:default}
 .reader-refined .reader-panel {padding:24px;background:var(--reader-ui);color:var(--reader-ink);border-color:var(--reader-line);scrollbar-width:thin;scrollbar-color:var(--reader-line) transparent;z-index:20}
 .reader-refined .toc-panel {width:288px;min-width:288px}
 .reader-refined .note-panel,.reader-refined .settings-panel {width:320px;min-width:320px}

@@ -175,6 +175,7 @@ export default function Reader({book,versionId,returnLabel,onExit,onChange,shelf
  const epubCfi=useRef('');
  const epubSection=useRef<number|null>(null);
  const lastActivity=useRef(Date.now());
+ const finishActivity=useRef<()=>void>(()=>{});
  const initialized=useRef(false);
  const progressWriter=useRef<ReturnType<typeof webProgress>|null>(null);
  const exiting=useRef(false);
@@ -278,8 +279,8 @@ export default function Reader({book,versionId,returnLabel,onExit,onChange,shelf
  const finished=markedFinished||!restarted&&book.status==='finished';
  const chromeShown=chrome.shown;
  useLayoutEffect(()=>{
-  if(readerRoot.current)return observeReaderInsets(readerRoot.current,chromeShown);
- },[loaded,chromeShown,isPdf,mode]);
+  if(readerRoot.current)return observeReaderInsets(readerRoot.current,!focusReading);
+ },[loaded,focusReading,isPdf,mode]);
  useEffect(()=>{
   if(mobile&&readerRoot.current)return observeReaderKeyboard(readerRoot.current);
  },[mobile,loaded]);
@@ -627,9 +628,10 @@ export default function Reader({book,versionId,returnLabel,onExit,onChange,shelf
    const event={id:readingId(),book_id:book.id,version_id:versionId,...interval,exposures};
    run(offline?api('/activity','POST',event):sendActivity(event));
   };
+  finishActivity.current=pause;
   const timer=setInterval(record,15000);
   return()=>{
-   pause();clearInterval(timer);
+   finishActivity.current=()=>{};pause();clearInterval(timer);
    for(const event of ['pointerdown','keydown','scroll','wheel','touchstart'])window.removeEventListener(event,active,true);
    document.removeEventListener('visibilitychange',visibility);
    window.removeEventListener('blur',visibility);window.removeEventListener('focus',visibility);
@@ -646,19 +648,19 @@ export default function Reader({book,versionId,returnLabel,onExit,onChange,shelf
   return()=>{window.removeEventListener('pointerdown',pointer,true);window.removeEventListener('touchstart',pointer,true);window.removeEventListener('keydown',key,true);for(const name of ['pointerup','pointercancel','touchend','touchcancel'])window.removeEventListener(name,released,true);window.removeEventListener('blur',released);};
  },[]);
  useEffect(()=>{
-  if(mobile||!focusReading||!chromeVisible||panel||selection||editor||ocrDialog||region)return;
+  if(!focusReading||!chromeVisible||panel||selection||editor||ocrDialog||region||pageEditing||originalPreview)return;
   let timer:ReturnType<typeof setTimeout>;
   const hide=()=>{
    const remaining=2600-(Date.now()-lastActivity.current);
    if(remaining>0){timer=setTimeout(hide,remaining);return;}
    const active=document.activeElement;
-   if(active?.closest('.reader-page-form,.reader-mode-select')){timer=setTimeout(hide,2600);return;}
+   if(readingPointer.current||document.querySelector('dialog[open]')||active?.closest('.reader-page-form input:focus')){timer=setTimeout(hide,2600);return;}
    if(active?.closest('.reader-header,.reader-footer,.reader-scale-bar,.pdf-toolbar')){if(keyboardFocus.current){timer=setTimeout(hide,2600);return;}viewport.current?.focus({preventScroll:true});}
    setChromeVisible(false);
   };
   timer=setTimeout(hide,2600);
   return()=>clearTimeout(timer);
- },[mobile,focusReading,chromeVisible,panel,selection,editor,ocrDialog,region]);
+ },[focusReading,chromeVisible,panel,selection,editor,ocrDialog,region,pageEditing,originalPreview]);
 
  const goSection=(next:number,target:Restore={top:0},part=0)=>{
   const c=current.current;const limit=c.content?.sections.length||1;if(next<0||next>=limit)return;
@@ -706,12 +708,11 @@ export default function Reader({book,versionId,returnLabel,onExit,onChange,shelf
   cancelCompletion();
   if(mobile){
    setMobileImmersive(enabled);try{localStorage.setItem(mobileImmersiveKey,enabled?'on':'off');}catch{/* Embedded storage may be unavailable. */}
-   if(!enabled){
-    setMaximized(false);
-    if(document.fullscreenElement)void document.exitFullscreen().catch(()=>{});
-   }
+  }else setDesktopImmersive(enabled);
+  if(!enabled){
+   setMaximized(false);
+   if(document.fullscreenElement)void document.exitFullscreen().catch(()=>{});
   }
-  else setDesktopImmersive(enabled);
   setChromeVisible(!enabled);setPanel('');
  };
  const toggleImmersive=()=>{setImmersive(!immersive);viewport.current?.focus({preventScroll:true});};
@@ -947,7 +948,7 @@ export default function Reader({book,versionId,returnLabel,onExit,onChange,shelf
   if(isPdf&&mode==='original'){goSection(Math.min(count-1,Math.floor(ratio*count)));return;}
   const target=Math.min(count-1,Math.floor(ratio*count));goSection(target,{ratio:ratio===1?1:ratio*count-target});queueSave();
  };
- const leave=async(after=onExit)=>{exiting.current=true;clearTimeout(progressTimer.current);try{await persistPosition();await preferencesSave.current!.flush();}catch{notify('阅读设置或位置暂未保存，请检查与 NAS 的连接。');}if(document.fullscreenElement)await document.exitFullscreen().catch(()=>{});onChange();after();};
+ const leave=async(after=onExit)=>{finishActivity.current();exiting.current=true;clearTimeout(progressTimer.current);try{await persistPosition();await preferencesSave.current!.flush();}catch{notify('阅读设置或位置暂未保存，请检查与 NAS 的连接。');}if(document.fullscreenElement)await document.exitFullscreen().catch(()=>{});onChange();after();};
  const backLabel=returnLabel||(offline?'返回离线书库':shelfReading?'返回书单':'返回书库');
  if(!content)return <div className="page"><button onClick={onExit}>{backLabel}</button><Loading/>{sync&&<p className="error">{sync}</p>}</div>;
  const toggle=(value:string)=>{setPanel(panel===value?'':value);setChromeVisible(true);};
@@ -1066,6 +1067,7 @@ export default function Reader({book,versionId,returnLabel,onExit,onChange,shelf
       }} onRegion={rect=>{setRegion(false);setEditor({kind:'region',quote:'原第 '+(section+1)+' 页区域',anchor:{section,rect}});}}/></Suspense>
      </>:<TextPages onTableMatch={setTablePreview} pageLabel={windowed.pages?(isPdf?'原第 '+(section+1)+' 页':'参考页 '+(windowed.here+1)+' / '+windowed.pages):''} chapter={directory[activeDirectory]?.label||selected?.title||''} ref={textPages} format={content.version.format} outline={content.outline} onOutline={setTextOutline} sections={content.sections} title={book.title} pdf={!!isPdf} prefs={prefs} notes={pageNotes} search={textHit} allowSpread={columns===2} initial={textTarget.current} suspended={mobile&&pageEditing} indexStore={indexStore} onIndexProgress={setLayoutPercent} onLocation={location=>{textTarget.current=location.anchor;setTextLocation(location);setSection(location.anchor.section);restore.current=null;queueSave();}}/>}
     </main>
+    {panel==='settings'&&<button type="button" className="reader-settings-dismiss" aria-label="收起阅读设置" onClick={()=>setPanel('')}/>}
     {speech.follow&&speech.focus&&speech.focus.key===surfaceKey&&<SpeechFocusHighlight focus={speech.focus} paused={speech.phase==='paused'} surface={getSpeechSurface}/>}
     {!region&&!panel&&!selection&&<><button className="reader-edge reader-edge-previous" aria-label="向前翻页" disabled={previousDisabled} onClick={()=>turn(-1)}><ChevronLeft size={22}/></button><button className="reader-edge reader-edge-next" aria-label="向后翻页" disabled={nextDisabled} onClick={()=>turn(1)}><ChevronRight size={22}/></button></>}
    </div>

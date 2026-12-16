@@ -33,6 +33,7 @@ import {recentReading} from './recent-reading.mjs';
 import {readingSummary} from './book-info.mjs';
 import {invalidateTextPreparation,readerIndexStore,updateTextQueue} from './background-reflow.mjs';
 import {prioritizeOcr,recognizeManually,updateOcrQueue} from './ocr-queue.mjs';
+import {deviceHistory} from './device-reading.mjs';
 import LibraryPullRefresh from './LibraryPullRefresh.jsx';
 import MobileNav,{mobileSections} from './MobileNav.jsx';
 import './offline.css';
@@ -99,6 +100,7 @@ function OfflineApp(){
  const [readingPage,setReadingPage]=useState(1);
  const [libraryView,setLibraryView]=useState(()=>readLibraryView('list'));
  const [data,setData]=useState({nasShelves:null,stats:[]}),[config,setConfig]=useState('');
+ const historyBooks=useMemo(()=>deviceHistory(records,data.stats),[records,data.stats]);
  const operation=useRef(false),didEnter=useRef(false),modeRef=useRef(mode),catalogLoading=useRef(null),lastCatalog=useRef(0),picker=useRef(null);
  const pendingSync=useRef(null),fileTarget=useRef(null),heading=useRef(null),previousShelf=useRef('');
  const closing=useRef(new Set()),exitSave=useRef(null);
@@ -195,6 +197,7 @@ function OfflineApp(){
    if(partition!==(localStorage.getItem('reader:partition')||'')){location.replace('/index.html#library');location.reload();return;}
    setOnline(navigator.onLine);
    if(document.hidden)return;
+   if(event&&!queryKey())void refresh().catch(error=>notify(errorText(error)));
    setLibraryView(readLibraryView('list'));
    if(modePreference()==='local'&&modeRef.current==='nas'&&!queryKey())viewLocal();
    if(!navigator.onLine){if(modeRef.current==='nas'&&!queryKey())fallback('NAS 暂不可连接，已显示本机书库。');return;}
@@ -302,7 +305,7 @@ function OfflineApp(){
    return;
   }
   setMessage('');
-  location.hash=value==='notes'&&mode==='nas'?'notes?nas=1':value;
+  location.hash=value;
  };
  const readVersion=(book,version,copy,source)=>{
   setDetail(null);
@@ -489,7 +492,7 @@ function OfflineApp(){
      didEnter.current=true;location.hash=readingKey(copy.key)+'?'+passageLink(hit);return;
     }
    }
-   await openOnlineBook(available,{id:hit.book},{id:hit.version},false,passageLink(hit));
+   await openOnlineBook(available,{id:hit.book,title:hit.title,author:hit.author},{id:hit.version},false,passageLink(hit));
   }
  };
  const smartDetail=book=>{
@@ -621,10 +624,11 @@ function OfflineApp(){
     <button aria-pressed={!nasNotebook} onClick={()=>{location.hash='notes';}}>本机笔记</button>
     <button aria-pressed={nasNotebook} disabled={!config||!online||nasReachable===false} onClick={()=>{location.hash='notes?nas=1';}}>NAS 笔记</button>
    </div>
-   {nasNotebook?<NotebookWorkspace phone hash={route} load={nasNotes} actions={n=>n.readable&&<button disabled={!!busy||!online} onClick={()=>void action('note',()=>openOnlineBook(n.source,{id:n.book_id},{id:n.readable},false,'note='+n.id))}>查看 NAS 原文</button>}/>:
-    <Notes refresh={refresh} books={records} readingKey={readingKey} hash={route} loading={!loaded}/>}
+   {nasNotebook?<NotebookWorkspace phone hash={route} load={nasNotes} actions={n=>n.readable&&<button disabled={!!busy||!online} onClick={()=>void action('note',()=>openOnlineBook(n.source,{id:n.book_id,title:n.title,author:n.author},{id:n.readable},false,'note='+n.id))}>查看 NAS 原文</button>}/>:
+    <Notes refresh={refresh} books={historyBooks} onOpenOnline={(entry,note)=>void action('note',()=>openOnlineBook(entry,entry.book,entry.version,false,'note='+note.id))}
+     connected={!!config&&online&&nasReachable!==false&&!busy} readingKey={readingKey} hash={route} loading={!loaded}/>}
   </>}
-  {section==='stats'&&<Stats books={records} rows={data.stats} connected={!!config&&online&&nasReachable!==false}/>}
+  {section==='stats'&&<Stats books={historyBooks} rows={data.stats} connected={!!config&&online&&nasReachable!==false}/>}
   {section==='library'&&!space&&<>
   {recent.length>0&&(allReading||!facet&&!filter&&(local||availability==='all'))&&<section className={'offline-recent'+(allReading?' offline-reading-list':'')} aria-labelledby="offline-recent-title">
    <div className="offline-recent-heading"><h2 id="offline-recent-title">{allReading?`全部在读 ${inProgress.length} 本`:'最近阅读'}</h2>
@@ -673,7 +677,7 @@ function OfflineApp(){
     const open=()=>readVersion(book,version,copy,available);
     const reading=readingSummary(book,copy?.state);
     return <li key={book.id} className="offline-item">
-     <BookTitle book={book} copy={copy} source={available} showCover={libraryView==='grid'}
+     <BookTitle book={book} copy={copy} source={available}
       subtitle={[book.author,copy?'可离线阅读':version?.format.toUpperCase()??'暂无可读版本',reading.label+(reading.status==='reading'&&reading.percent!=null?` ${reading.percent}%`:'')].filter(Boolean).join(' · ')}
       onDetail={()=>setDetail({book,version:copy?.version??version,copy,source:available,online})} onHold={copy?()=>setContext(copy):undefined}/>
      {book.versions.length>1&&<select className="offline-version" aria-label={'文件版本：'+book.title} value={version.id} disabled={!!busy}
@@ -697,7 +701,7 @@ function OfflineApp(){
      state?.status==='finished'?'已读完':state?.status==='reading'||state?.openedAt?'在读 · '+where(state.position):'',
      ocrWorking===entry.key?'正在识别文字':''].filter(Boolean).join(' · ');
     return <li key={entry.key} className="offline-item">
-     <BookTitle book={entry.book} copy={entry} showCover={libraryView==='grid'} subtitle={subtitle}
+     <BookTitle book={entry.book} copy={entry} subtitle={subtitle}
       onDetail={()=>setDetail({book:entry.book,version:entry.version,copy:entry})} onHold={()=>{if(!operation.current)setContext(entry);}}/>
      {conflicts.some(item=>item.key===entry.key)&&<div className="offline-conflict"><button type="button" className="text-button" onClick={()=>openProgress(progressChoiceHref([entry]))}>选择保留的阅读位置</button></div>}
      <div className="offline-actions">

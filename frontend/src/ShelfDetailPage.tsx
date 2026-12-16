@@ -1,3 +1,4 @@
+import {useMenuDismiss} from './useMenuDismiss';
 import {useAdmin} from './account';
 import {lazy,Suspense,useDeferredValue,useMemo,useState} from 'react';
 import {ArrowLeft,BookOpen,Ellipsis,ListOrdered,Minus,Plus,Search,Upload} from 'lucide-react';
@@ -22,6 +23,7 @@ export default function ShelfDetailPage({shelf,books,onChange,onRefresh,onUpload
  const admin=useAdmin();
  const [query,setQuery]=useState(''),[filter,setFilter]=useState<Filter>('all'),[page,setPage]=useState(1),[pageSize,setSize]=useState(24);
  const [managing,setManaging]=useState(false),[selected,setSelected]=useState<string[]>([]),[menu,setMenu]=useState<string>();
+ const actions=useMenuDismiss(menu!==undefined,()=>setMenu(current=>current===menu?undefined:current));
  const [hideRead,setHideRead]=useState(false);
  const [adding,setAdding]=useState(false),[sorting,setSorting]=useState(false),[busy,setBusy]=useState(false);
  const search=useDeferredValue(query.trim());
@@ -57,7 +59,7 @@ export default function ShelfDetailPage({shelf,books,onChange,onRefresh,onUpload
  };
  const resetView=()=>{setPage(1);setSelected([]);setMenu(undefined);};
  const open=(book:Book,vid:string)=>readBook(book,shelf.id,vid,book.status==='finished');
- return <section className="page shelf-detail-page" onKeyDown={e=>{if(e.key==='Escape')setMenu(undefined);}}>
+ return <section className="page shelf-detail-page">
   <a className="collection-back" href="#/shelves"><ArrowLeft size={17} aria-hidden="true"/>我的书单</a>
   <div className="collection-heading">
    <div><h1>{shelf.name}</h1>
@@ -106,8 +108,8 @@ export default function ShelfDetailPage({shelf,books,onChange,onRefresh,onUpload
       {!managing&&<div className="collection-book-actions">
        <button type="button" disabled={!book||!version} onClick={()=>book&&version&&open(book,version.id)}>{book?readLabel(book):'打开本书'}</button>
        <div className="collection-row-menu">
-        <button type="button" className="icon-button" aria-label={'更多：'+title} aria-expanded={menu===id} disabled={busy} onClick={()=>setMenu(menu===id?undefined:id)}><Ellipsis size={19} aria-hidden="true"/></button>
-        {menu===id&&<div className="collection-menu"><button type="button" className="collection-remove" onClick={()=>void remove([id],title)}><Minus size={16} aria-hidden="true"/>从此书单移出</button></div>}
+        <button ref={menu===id?actions.trigger:null} type="button" className="icon-button" aria-label={'更多：'+title} aria-expanded={menu===id} disabled={busy} onClick={()=>setMenu(menu===id?undefined:id)}><Ellipsis size={19} aria-hidden="true"/></button>
+        {menu===id&&<div ref={actions.panel} className="collection-menu"><button type="button" className="collection-remove" onClick={()=>void remove([id],title)}><Minus size={16} aria-hidden="true"/>从此书单移出</button></div>}
        </div>
       </div>}
      </li>;

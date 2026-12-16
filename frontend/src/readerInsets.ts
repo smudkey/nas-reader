@@ -1,4 +1,4 @@
-/** Keep visible controls outside the paginated surface, including wrapped toolbars. */
+/** Only pinned controls reserve space. Immersive overlays leave page geometry unchanged. */
 export function observeReaderInsets(root:HTMLElement,shown:boolean,Observer:typeof ResizeObserver=ResizeObserver){
  const header=root.querySelector<HTMLElement>('.reader-header');
  const scale=root.querySelector<HTMLElement>('.reader-scale-bar')||root.querySelector<HTMLElement>('.pdf-toolbar');

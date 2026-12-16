@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.net.Uri;
 import android.net.http.SslError;
 import android.os.Bundle;
+import android.os.ResultReceiver;
 import android.view.ViewGroup;
 import android.webkit.CookieManager;
 import android.webkit.SslErrorHandler;
@@ -142,11 +143,16 @@ public final class ReaderActivity extends AppCompatActivity {
         });
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override public void handleOnBackPressed() {
-                if (!onlineBook && web.canGoBack()) web.goBack(); else finish();
+                if (!onlineBook && web.canGoBack()) web.goBack();
+                else if (onlineBook && isReadingRoute(web.getUrl())) {
+                    // Let the reader finish its last (possibly short) interval before teardown.
+                    web.postDelayed(ReaderActivity.this::finish,350);
+                    web.evaluateJavascript("window.dispatchEvent(new Event('pagehide'))", ignored->finish());
+                } else finish();
             }
         });
         String path = requestedPath;
-        if (path == null || !("/#/settings/tasks".equals(path) || path.matches("/#/read/[0-9a-f]{32}/[0-9a-f]{32}(?:\\?(?:restart=1|section=[0-9]{1,7}&hit=[0-9]{1,9}\\.[0-9]{1,9}\\.[0-9]{1,3}))?"))) path = "/";
+        if (path == null || !("/#/settings/tasks".equals(path) || path.matches("/#/read/[0-9a-f]{32}/[0-9a-f]{32}(?:\\?(?:restart=1|note=[a-zA-Z0-9_-]{1,80}|section=[0-9]{1,7}&hit=[0-9]{1,9}\\.[0-9]{1,9}\\.[0-9]{1,3}))?"))) path = "/";
         if (state == null || web.restoreState(state) == null) web.loadUrl(origin + path);
     }
 
@@ -161,6 +167,18 @@ public final class ReaderActivity extends AppCompatActivity {
                 });
         }
         if (WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            ResultReceiver receiver=getIntent().getParcelableExtra("recordReceiver");
+            if(receiver!=null&&isReadingRoute(getIntent().getStringExtra("readPath"))){
+                WebViewCompat.addWebMessageListener(web,"NasDeviceReading",Collections.singleton(origin.toString()),
+                    (view,message,source,mainFrame,reply)->{
+                        if(!mainFrame||!NasOrigin.matches(origin,source.toString()))return;
+                        String value=message.getData();
+                        if(value==null||value.length()>300000)return;
+                        Bundle data=new Bundle();
+                        data.putString("payload",value);
+                        receiver.send(0,data);
+                    });
+            }
             WebViewCompat.addWebMessageListener(web, "NasReaderSpeech", Collections.singleton(origin.toString()),
                 (view, message, source, mainFrame, reply) -> {
                     if (!mainFrame || !NasOrigin.matches(origin, source.toString())) return;

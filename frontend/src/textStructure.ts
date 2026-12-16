@@ -25,6 +25,82 @@ type StructureSection = {fenceStart?:string;unloaded?:boolean; n: number; title:
 
 const missingText = '这一部分尚无可用文字。可切换原页阅读，或完成文字识别后重新打开。';
 
+// PDF extractors may emit the printed folio first even when it sits at the
+// bottom of the physical page. Require a consistent offset at the same edge
+// on nearby pages; a single bare number is not evidence.
+function pdfFolios(sections:readonly StructureSection[]){
+  const edges=new Map<number,{start:number;value:number;side:number;label:boolean}[]>();
+  const ignored=new Set<string>();
+  for(const section of sections){
+    if(section.unloaded)continue;
+    const text=section.text;
+    const first=/\S[^\n]*/u.exec(text);
+    if(!first)continue;
+    const lastEnd=text.trimEnd().length;
+    const lastStart=text.lastIndexOf('\n',lastEnd-1)+1;
+    if(lastStart<=first.index||!/[\p{L}]/u.test(text))continue;
+    const candidates=[];
+    for(const [side,start,end] of [[0,first.index,first.index+first[0].length],[1,lastStart,lastEnd]]){
+      if(end-start>48)continue;
+      const line=text.slice(start,end).normalize('NFKC').trim();
+      const label=/^(?:第\s*(\d{1,5})\s*页(?:\s*共\s*\d+\s*页)?|page\s+(\d{1,5})(?:\s+of\s+\d+)?)$/iu.exec(line);
+      const bare=/^(?:[-—–·•]\s*)?(\d{1,5})(?:\s*[-—–·•]|\s*\/\s*\d{1,5})?$/u.exec(line);
+      if(!label&&!bare)continue;
+      const value=Number(label?.[1]??label?.[2]??bare?.[1]);
+      if(!label&&(!value||value>=1800&&value<=2199))continue;
+      candidates.push({start:text.lastIndexOf('\n',start-1)+1,value,side,label:!!label});
+    }
+    if(candidates.length)edges.set(section.n,candidates);
+  }
+  for(const [n,items] of edges){
+    for(const item of items){
+      if(item.label||[-2,-1,1,2].some(delta=>edges.get(n+delta)?.some(other=>
+        other.side===item.side&&other.value===item.value+delta))){
+        ignored.add(n+':'+item.start);
+      }
+    }
+  }
+  return ignored;
+}
+
+const pdfMarker=/^(?:[0-9０-９]{1,3}[.．、)）]|[一二三四五六七八九十百]{1,4}、|[（(][0-9０-９一二三四五六七八九十百]{1,4}[）)])$/u;
+const numberGap='\u202f'; // Narrow no-break space: the first word travels with its number.
+const pdfGenerated=(hint?:StructureHint)=>!hint?.group||/^p\d+:\d+$/u.test(hint.group);
+
+// PDF display type is inferred from size, so each physical line of an
+// emphasized sentence may arrive as a separate heading. Only collapse
+// matching, unfinished prose, never chapter labels or authored breaks.
+function pdfDisplayJoin(prev:StructuredTextBlock,next:StructuredTextBlock,numbered:boolean,hint?:StructureHint){
+  if(prev.paragraph<0||prev.missing||prev.figure||next.figure||hint?.joinPrevious===false||
+     next.separator==='\n'||(hint?.spaceBefore??0)>1.5||
+     (next.kind!=='paragraph'&&next.kind!=='heading'))return;
+  const left=prev.text.trim(),right=next.text.trim();
+  if(!left||!right||pdfMarker.test(right)||headingLevel(right)!==undefined||
+     /^(?:\d{1,3}[.．、)）]|[（(][\d一二三四五六七八九十]+[）)]|[一二三四五六七八九十]+、)/u.test(right))return;
+  if(pdfMarker.test(left)&&/[\p{L}]/u.test(right)&&
+     (prev.kind==='paragraph'||prev.kind==='heading'||prev.kind==='list'))return 'marker';
+  if(prev.kind!=='heading'||next.kind!=='heading'||prev.level!==next.level||
+     prev.align!==next.align||next.indent||next.firstIndent||Math.abs((prev.fontScale??1)-(next.fontScale??1))>=.1||
+     headingLevel(left)!==undefined||/[.!?。！？；;:：][”’"')）\]】]*$/u.test(left))return;
+  if(/[\u3400-\u9fff]/u.test(left)&&
+    (/[，、（“]$/u.test(left)||left.length>=12&&(numbered||/[，。！？；：]/u.test(left+right))))return 'wrap';
+}
+
+function pdfContinuation(prev:StructuredTextBlock,next:StructuredTextBlock,hint?:StructureHint){
+  if(prev.kind!=='paragraph'||next.kind!=='paragraph'||prev.missing||prev.figure||next.figure||
+     next.indent||next.firstIndent||hint?.joinPrevious===false||next.separator==='\n'||
+     (next.spaceBefore??0)>1||Math.abs((prev.fontScale??1)-(next.fontScale??1))>=.1||
+     [prev.align,next.align].some(a=>a==='center'||a==='right'||a==='end'))return false;
+  const left=prev.text.trim(),right=next.text.trim();
+  if(!left||!right||pdfMarker.test(right)||pdfMarker.test(left)||/[.!?。！？；;:：][”’"')）\]】]*$/u.test(left))return false;
+  if(/^[\d.,，%+\s-]+$/u.test(left)||/^[\d.,，%+\s-]+$/u.test(right))return false;
+  // A short final fragment can finish an already flowing CJK sentence.
+  const chinese=/[\u3400-\u9fff]/u.test(left);
+  if(!chinese)return left.length>=20&&(prev.section===next.section||/^[a-z]/u.test(right));
+  return left.length>=12||/[，、（“]$/u.test(left)||
+    (left.length>=4&&/^(?:的|了|着|与|和|或|而|是|为|将|把|并|在|到|及|以|使|这|那|从|对|就|但|也)/u.test(right));
+}
+
 function bounded(value: number | undefined, fallback: number, min: number, max: number): number {
   return value !== undefined && Number.isFinite(value) ? Math.max(min, Math.min(max, value)) : fallback;
 }
@@ -66,7 +142,7 @@ function appendHeadingOutline(blocks: readonly StructuredTextBlock[], start: num
       if (label.length <= 100) {
         const part = outlineLabel(next);
         const inferredSpace = /[A-Za-z0-9\u00c0-\u024f,;:!?.)\]”’"']$/u.test(label) && /^[A-Za-z0-9\u00c0-\u024f(\[“‘"']/u.test(part) ? ' ' : '';
-        label += (next.separator??inferredSpace) + part;
+        label += (next.separator===numberGap?' ':next.separator??inferredSpace) + part;
       }
       index++;
     }
@@ -90,6 +166,9 @@ export function buildTextStructure(sections: readonly StructureSection[], title:
     blocks.push(block);
     appendHeadingOutline(blocks, 0, blocks.length, outline);
   }
+  const folios=format==='pdf'?pdfFolios(sections):undefined;
+  let numberedGroup:string|undefined;
+  let previousHint: StructureHint | undefined;
   let fence: {marker: string; length: number; group: string} | undefined;
   for (const section of sections) {
     if(section.unloaded)continue;
@@ -101,13 +180,18 @@ export function buildTextStructure(sections: readonly StructureSection[], title:
     let paragraph = 0;
     let previous: StructuredTextBlock | undefined;
     let previousEnd = 0;
-    let previousHint: StructureHint | undefined;
     if(section.fenceStart)fence={marker:section.fenceStart[0],length:section.fenceStart.length,group:'continued:'+section.n};
     const sectionStart = blocks.length;
     for (const match of matches) {
       const text = match[0];
       const trimmed = text.trim();
       const hint = hints.get(paragraph);
+      if(folios?.size&&folios.has(section.n+':'+match.index)&&!hint?.figure&&(!hint?.kind||hint.kind==='paragraph')){
+        // Keep original paragraph numbers so saved highlights and jumps still resolve.
+        paragraph++;
+        previousEnd=match.index+text.length;
+        continue;
+      }
       const blankBefore = !!previous && ((match.index - previousEnd) > 1 || !previous.text.trim());
       const group = `s${section.n}:p${paragraph}`;
       let kind: TextKind = 'paragraph';
@@ -175,24 +259,43 @@ export function buildTextStructure(sections: readonly StructureSection[], title:
       block.spaceAfter = bounded(hint?.spaceAfter, style.spaceAfter!, 0, 6);
       block.indent = hint?.indent ?? (kind === 'paragraph' && /^(?:[\t\u3000][\t \u3000]*| {2,})\S/u.test(text));
       const explicitGroup = hint?.group !== undefined && hint.group.length > 0 && hint.group === previousHint?.group;
-      const compatible = previous && previous.kind === kind && (kind !== 'heading' || explicitGroup && previous.level === level) && !!trimmed && !!previous.text.trim() && !blankBefore;
-      if (compatible && previous && !block.figure&&!previous.figure) {
-        const explicitJoin = explicitGroup || kind !== 'heading' && hint?.joinPrevious === true;
-        const hardWrap = format === 'pdf' && kind === 'paragraph' && !block.indent &&
-          previous.text.trim().length >= (/[\u3400-\u9fff]/u.test(previous.text) ? 12 : 20) &&
-          !/[.!?。！？；;:：][”’"')）\]】]*$/u.test(previous.text.trim()) &&
-          hint?.joinPrevious !== false && (!hint?.group || hint.group === previousHint?.group) &&
-          (hint?.fontScale === undefined || Math.abs(block.fontScale! - previous.fontScale!) < .05);
+      const priorPage=format==='pdf'&&!previous&&sectionStart>0?blocks[sectionStart-1]:undefined;
+      const prior=previous??(priorPage&&priorPage.section+1===section.n?priorPage:undefined);
+      if(format==='pdf'&&prior&&!blankBefore&&pdfGenerated(previousHint)&&pdfGenerated(hint)&&
+         (kind==='heading'||pdfMarker.test(prior.text.trim()))){
+        const join=pdfDisplayJoin(prior,block,prior.group===numberedGroup,hint);
+        if(join==='marker'){
+          // Keep the marker as a separate source span for saved annotations.
+          // It takes the following line's typography and cannot end a column.
+          prior.kind=kind;
+          prior.heading=block.heading;
+          prior.level=level;
+          prior.fontScale=block.fontScale;
+          prior.weight=block.weight;
+          prior.align=block.align;
+          prior.spaceBefore=block.spaceBefore;
+          block.separator=numberGap;
+          numberedGroup=prior.group;
+        }
+        if(join)block.group=prior.group;
+      }
+      const compatible = prior && prior.kind === kind && (kind !== 'heading' || explicitGroup && prior.level === level) && !!trimmed && !!prior.text.trim() && !blankBefore;
+      if (compatible && prior && !block.figure&&!prior.figure) {
+        const explicitJoin = previous && (explicitGroup || kind !== 'heading' && hint?.joinPrevious === true);
+        // The NAS assigns p<page>:<line> even to ordinary physical line breaks.
+        // Preserve authored group boundaries, but infer flow for these generated IDs.
+        const hardWrap = format === 'pdf' && pdfGenerated(hint) &&
+          pdfContinuation(prior,block,hint);
         const markdownSoftLine = format === 'md' && kind === 'paragraph' && !block.indent &&
-          !/(?: {2,}|\\)\r?$/u.test(previous.text) && hint?.joinPrevious !== false;
+          !/(?: {2,}|\\)\r?$/u.test(prior.text) && hint?.joinPrevious !== false;
         if (explicitJoin || hardWrap || markdownSoftLine) {
-          block.group = previous.group;
+          block.group = prior.group;
           // A fragment without its own style uses its original paragraph's style.
-          if (hint?.fontScale === undefined) block.fontScale = previous.fontScale;
-          if (hint?.indent === undefined) block.indent = previous.indent;
+          if (hint?.fontScale === undefined) block.fontScale = prior.fontScale;
+          if (hint?.indent === undefined) block.indent = prior.indent;
           for(const field of ['firstIndent','insetStart','insetEnd','lineScale'] as const)
-            if(hint?.[field]===undefined)block[field]=previous[field];
-          if(!hint?.align)block.align=previous.align;
+            if(hint?.[field]===undefined)block[field]=prior[field];
+          if(!hint?.align)block.align=prior.align;
         }
       }
       blocks.push(block);
@@ -212,6 +315,7 @@ export function buildTextStructure(sections: readonly StructureSection[], title:
       }
     }
     if (!paragraph) blocks.push({section: section.n, paragraph: 0, text: missingText, missing: true, kind: 'paragraph', group: `s${section.n}:missing`, ...defaults('paragraph')});
+    if(format==='pdf')continue;
     appendHeadingOutline(blocks, sectionStart, blocks.length, sectionOutline);
     // EPUB section labels come from the source TOC even when its destination is
     // a body paragraph. Generated PDF page labels are not chapter headings.
@@ -222,5 +326,7 @@ export function buildTextStructure(sections: readonly StructureSection[], title:
     }
     for (const item of sectionOutline) outline.push(item);
   }
+  // A numbered heading can begin on the preceding physical PDF page.
+  if(format==='pdf')appendHeadingOutline(blocks,blocks[0]?.paragraph===-1?1:0,blocks.length,outline);
   return {blocks, outline};
 }

@@ -1,39 +1,26 @@
 # NAS 书库
 
-NAS 书库是一款自托管的私人电子书管理与阅读工具。把 NAS 上的藏书整理成可搜索的书库，在电脑、平板或手机上阅读；Android 客户端也可独立使用，导入或下载的书断网照样能读。
+把 NAS 上的电子书整理成一家人都能用的私人书库。用浏览器翻书、做笔记，出门前把想看的书下载到 Android 手机或平板，离线也能读。没有 NAS 时，Android 客户端也可以独立使用。
 
-**当前版本：1.2.18 修订版 2 · Android 构建号 43 · 作者：Dong Kuifeng**
-
-[下载 Android APK](https://github.com/smudkey/nas-reader/releases/download/v1.2.18-r2/nas-reader-android-1.2.18.apk) · [查看发行说明与 SHA-256](https://github.com/smudkey/nas-reader/releases/tag/v1.2.18-r2) · [部署和构建](docs/install-and-build.md)
+**1.3.0** · [下载 Android APK](https://github.com/smudkey/nas-reader/releases/download/v1.3.0/nas-reader-android-1.3.0.apk) · [更新说明与校验文件](https://github.com/smudkey/nas-reader/releases/latest) · [安装与部署](#开始使用) · 作者：Dong Kuifeng
 
 ![NAS 书库网页版首页，展示最近阅读、全部图书和真实封面缩略图](docs/screenshots/library.png)
 
 ## 主要功能
 
-| 功能 | 可以做什么 |
-| --- | --- |
-| 书库管理 | 扫描已授权的 NAS 目录，或上传 PDF、EPUB、TXT、Markdown；按文件内容判重，移出书库时保留原文件，可随时恢复。 |
-| 分类与书单 | 搜索书名，按作者、出版社和标签浏览；编辑封面与出版信息；创建、排序自定义书单，并记录待读、在读、已读、收藏及心愿。 |
-| 原版与文字重排 | PDF 支持原页显示、缩放和裁白边；EPUB 保留原书样式。文字重排支持字号、栏宽、行距、背景和沉浸翻页。PDF 有文字层时直接提取，扫描页可运行 OCR，图表可回看原页。 |
-| 记录与回顾 | 划选高亮、写备注和笔记，收藏书签；按图书查看笔记，查看阅读时间、天数与趋势。 |
-| 手机离线与同步 | 默认本地模式，可导入手机文件或按本下载 NAS 图书。联网后同步进度与笔记，进度冲突可选择保留位置；同一 PDF 可复用两端已有的识别正文。 |
-| 语音朗读 | 支持连续朗读、语速调整和逐句高亮；可用音色取决于设备提供的语音引擎。 |
+- **整理藏书**：上传或扫描导入 PDF、EPUB、TXT、Markdown，自动提取封面、识别重复文件，支持全文搜索、自定义书单和智能书单。
+- **舒适阅读**：保留原书版式，也能把 PDF 重排为适合屏幕的单栏或双栏。支持扫描件 OCR、沉浸翻页、排版调整和语音朗读。
+- **记录与回顾**：划线高亮、添加批注和书签，按书整理笔记，通过阅读报告回顾时间分布和阅读趋势。
+- **多人共用**：共享同一套藏书，每位读者独立保存书单、进度、笔记和统计。
+- **跨设备续读**：Android 可按本下载，联网后同步进度与笔记。在家可优先连接局域网，外出可通过 Tailscale 或 HTTPS 访问。
 
-## 1.2.18 使用指南
+**1.3.0 更新**：改善 PDF 页码过滤、断行和编号衔接。沉浸阅读时可临时呼出工具栏，正文保持原位。手机和平板的列表新增封面，在线阅读未下载的书也会记录本机阅读时长和笔记。
 
-- [Android 连接与同步](mobile/README.md#连接)：在家优先使用家庭局域网，外出可通过 Tailscale 专网或 HTTPS 连接。在「我的书库」顶部下拉可刷新书目并同步进度和笔记。
-- [多用户与文本检索](docs/reader-accounts.md)：管理员可添加独立读者账号，个人进度、书单、笔记与统计分别保存。
-- [目录与导入](docs/import-workflow.md)：从已授权的根目录立即扫描，查看进度、异常和归档，设置定时扫描。
-- [智能书单、全文搜索和阅读报告](docs/discovery-and-reports.md)：按规则筛选图书，从搜索结果定位正文。
-- [阅读器版式](docs/reader-v2.2.md)：支持自动单双栏和按书设置。网页在线阅读不提供原件下载；需要离线阅读时，请使用 [Android 客户端](mobile/README.md)。
+[导入与维护](docs/import-workflow.md) · [多用户管理](docs/reader-accounts.md) · [书单与阅读报告](docs/discovery-and-reports.md) · [阅读器设置](docs/reader-v2.2.md) · [Android 连接与同步](mobile/README.md#连接)
 
 ## 界面预览
 
-图书书库的主图、封面网格。
-
 ![全部图书的封面网格，展示真实图书缩略图以及搜索和分类入口](docs/screenshots/library-grid.png)
-
-如下是阅读器和手机端截图。
 
 ![网页版阅读器，展示分页正文、暖纸背景和排版设置](docs/screenshots/reading.png)
 
@@ -41,7 +28,9 @@ NAS 书库是一款自托管的私人电子书管理与阅读工具。把 NAS �
 
 ## 开始使用
 
-**Android**：下载 APK 后安装。打开应用即可导入本地图书；如需连接书库，在「设置 → NAS 连接与同步」填写 NAS 书库地址和密码，登录后会回到手机版书库。使用下载图标可逐本保存供离线阅读。最低安装系统为 Android 6.0，建议更新 Android System WebView。同签名旧版本可直接覆盖升级。
+**飞牛 NAS**：先安装并启动 Docker，在飞牛应用商店搜索「NAS 书库」（`dk-nas-reader`），安装后点击桌面图标打开。其他 NAS 可按下方 Docker Compose 步骤自行部署。
+
+**Android**：从 [GitHub Releases](https://github.com/smudkey/nas-reader/releases/latest) 下载 APK 安装。打开应用即可导入本地图书；如需连接书库，在「设置 → NAS 连接与同步」填写 NAS 书库地址和密码，登录后会回到手机版书库。使用下载图标可逐本保存供离线阅读。最低安装系统为 Android 6.0，建议更新 Android System WebView。同签名旧版本可直接覆盖升级。
 
 **iOS**：仓库仅提供 iOS 工程。由于没有 macOS 环境，无法构建 Apple 客户端。
 
@@ -51,7 +40,7 @@ NAS 书库是一款自托管的私人电子书管理与阅读工具。把 NAS �
 2. **下载源码并创建配置。** 在 NAS 上选择存放项目的目录，执行：
 
    ```sh
-   git clone --branch v1.2.18-r2 https://github.com/smudkey/nas-reader.git
+   git clone --branch v1.3.0 https://github.com/smudkey/nas-reader.git
    cd nas-reader
    cp .env.example .env
    ```
@@ -73,8 +62,6 @@ NAS 书库是一款自托管的私人电子书管理与阅读工具。把 NAS �
    ```
 
 6. **扫描文档并开始阅读。** 登录后进入「设置 → 目录与导入 → 添加目录」，添加容器内的 `/library` 或其中的子目录，点「添加并扫描」。在「导入与维护 → 任务队列」查看进度，完成后在「我的书库」打开图书。Compose 以只读方式挂载原始文档；上传的书籍、笔记和阅读记录写入 `READER_DATA`。
-
-**飞牛应用中心安装**：在飞牛应用商店搜索「NAS 书库」（`dk-nas-reader`），安装后点击桌面图标打开。自行构建安装包的步骤见[部署与构建指南](docs/install-and-build.md)。GitHub 发行页提供 Android APK 下载。
 
 ## 仓库结构
 

@@ -56,7 +56,9 @@ function sliceElement(doc:Document,block:StructuredTextBlock,slice:TextSlice,mar
 }
 
 function sameGroup(left:StructuredTextBlock|undefined,right:StructuredTextBlock|undefined){
- return !!left&&!!right&&left.kind===right.kind&&left.group===right.group&&left.section===right.section&&(left.kind!=='heading'||left.level===right.level);
+ return !!left&&!!right&&left.kind===right.kind&&left.group===right.group&&
+  (left.section===right.section||(left.kind==='paragraph'||left.kind==='heading')&&right.section===left.section+1)&&
+  (left.kind!=='heading'||left.level===right.level);
 }
 
 function sourceGap(block:StructuredTextBlock,value:number){

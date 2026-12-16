@@ -116,7 +116,7 @@ export default function Directories({onScan,roots,onRefresh,upload,scans,revisio
    </div>;
   })}
   {!!candidates.length&&<p className="root-note">首次扫描会添加该根目录并包含子目录。只扫描部分文件夹，请点「…」选择子目录。</p>}
-  {options&&<Dialog title={options.name} className="catalog-dialog" onClose={()=>setOptions(undefined)}>
+  {options&&<Dialog dismissOnBackdrop title={options.name} className="catalog-dialog" onClose={()=>setOptions(undefined)}>
    <p className="directory-path">{options.display_path||options.path}</p>
    <div className="dir-menu">
     <button onClick={()=>{setOptions(undefined);open(options.path);}}><Folder size={17}/>{options.id===null?'选择子目录或调整扫描范围':'浏览子目录'}</button>

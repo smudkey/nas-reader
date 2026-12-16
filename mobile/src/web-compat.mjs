@@ -2,6 +2,45 @@ export function installReaderCompatibility(workerPolyfills) {
  // Streamed books use the installed NAS web UI, which can predate the APK.
  // Keep its first paragraph and landscape insets aligned with the measuring columns.
  if(typeof document!=='undefined'&&location.hash.startsWith('#/read/')){
+  // Online books are rendered by the NAS, in a separate first-party WebView.
+  // Mirror the same device's intervals and confirmed note changes only. Never
+  // replay an activity request or copy the server's historical note list.
+  const sink=globalThis.NasDeviceReading??globalThis.webkit?.messageHandlers?.NasDeviceReading;
+  const route=/^#\/read\/([0-9a-f]{32})\/([0-9a-f]{32})(?:\?|$)/.exec(location.hash);
+  if(sink&&route&&window===window.top){
+   const [,book,version]=route;
+   const send=event=>{
+    try{sink.postMessage(JSON.stringify({book,version,...event}));}catch{/* NAS reading stays independent. */}
+   };
+   const request=globalThis.fetch;
+   globalThis.fetch=function(url,options){
+    const method=options?.method;
+    const result=request.apply(this,arguments);
+    if(url==='/api/activity'&&method==='POST'){
+     try{
+      const data=JSON.parse(options.body);
+      if(data.book_id===book&&data.version_id===version){
+       const {id,start,end,exposures}=data;
+       send({type:'activity',activity:{id,start,end,exposures}});
+      }
+     }catch{/* Ignore unrelated payloads. */}
+    }else if(typeof url==='string'&&(url==='/api/notes'&&method==='POST'||
+       method==='PATCH'&&/^\/api\/notes\/[a-f0-9]{32}$/.test(url)||
+       method==='DELETE'&&/^\/api\/notes\/[a-f0-9]{32}(?:\?undo_highlight=true)?$/.test(url))){
+     return result.then(async response=>{
+      if(response.ok&&!response.redirected){
+       if(method==='DELETE')send({type:'remove',id:url.slice(11,43)});
+       else try{
+        const note=await response.clone().json();
+        if(note.book_id===book&&(!note.version_id||note.version_id===version))send({type:'note',note});
+       }catch{/* Keep the original API response available to the reader. */}
+      }
+      return response;
+     });
+    }
+    return result;
+   };
+  }
   const alignPages=()=>{
    const style=document.createElement('style');
    style.textContent=`

@@ -41,12 +41,23 @@ function CoverPicture({book,src}:{book:Book;src?:string|null}){
  </div>;
 }
 export function Empty({title,children}:{title:string;children?:ReactNode}){return <div className="empty"><BookOpen size={36}/><h2>{title}</h2><div>{children}</div></div>;}
-export function Dialog({title,children,onClose,className}:{title:string;children:ReactNode;onClose:()=>void;className?:string}){const ref=useRef<HTMLDialogElement>(null),titleId=useId();useLayoutEffect(()=>{
+export function Dialog({title,children,onClose,className,dismissOnBackdrop=false}:{title:string;children:ReactNode;onClose:()=>void;className?:string;dismissOnBackdrop?:boolean}){
+ const ref=useRef<HTMLDialogElement>(null),titleId=useId();
+ const onBackdrop=(event:{target:EventTarget;currentTarget:HTMLDialogElement;clientX:number;clientY:number})=>{
+  if(!dismissOnBackdrop||event.target!==event.currentTarget)return false;
+  const box=event.currentTarget.getBoundingClientRect();
+  return event.clientX<box.left||event.clientX>box.right||event.clientY<box.top||event.clientY>box.bottom;
+ };
+ const pressedOutside=useRef(false);
+ useLayoutEffect(()=>{
  const d=ref.current!,trigger=document.activeElement;
  d.showModal();
  return()=>{
   d.close();
   if(trigger instanceof HTMLElement&&trigger.isConnected)trigger.focus({preventScroll:true});
  };
-},[]);return <dialog ref={ref} className={className} aria-labelledby={titleId} onCancel={e=>{e.preventDefault();onClose();}}><header><h2 id={titleId}>{title}</h2><IconButton label="关闭" onClick={onClose}><X size={20}/></IconButton></header>{children}</dialog>;}
+},[]);return <dialog ref={ref} className={className} aria-labelledby={titleId}
+ onPointerDown={event=>{pressedOutside.current=onBackdrop(event);}}
+ onClick={event=>{if(pressedOutside.current&&onBackdrop(event))onClose();pressedOutside.current=false;}}
+ onCancel={e=>{e.preventDefault();onClose();}}><header><h2 id={titleId}>{title}</h2><IconButton label="关闭" onClick={onClose}><X size={20}/></IconButton></header>{children}</dialog>;}
 export function Loading(){return <div className="loading" role="status">正在载入…</div>;}

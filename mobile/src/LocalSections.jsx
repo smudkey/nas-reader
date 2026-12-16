@@ -1,4 +1,5 @@
 import {useMemo,useState} from 'react';
+import {useMenuDismiss} from '@reader/useMenuDismiss.ts';
 import {BarChart3,BookMarked,BookOpen,ChevronDown,ChevronRight,ChevronUp,Download,Ellipsis,Minus,Plus,Search} from 'lucide-react';
 import {askConfirm,notify} from '@reader/api.ts';
 import {Dialog} from '@reader/components.tsx';
@@ -8,7 +9,7 @@ import ReadingReview from '@reader/ReadingReview.tsx';
 import {readerTransport,nasStatistics} from './offline-client.mjs';
 import NoteLibrary from '@reader/NoteLibrary.tsx';
 import NavGlyph from '@reader/NavGlyph.tsx';
-import {visibleNotes} from './offline-state.mjs';
+import {notesForVersion} from './device-reading.mjs';
 import {shelfEntries,shelfDisplayRows} from './nas-shelves.mjs';
 import {readingLabel} from './MobileBook.jsx';
 import {readingSummary} from './book-info.mjs';
@@ -59,6 +60,7 @@ const shelfFilters=[['all','全部'],['reading','在读'],['to_read','待读'],[
 export function ShelfDetail({snapshot,shelf,books,busy,online,onRead,onDetails,onDownload,onBatch,onMove,onAdd,onRemove}){
  const [mode,setMode]=useState('read'),[query,setQuery]=useState(''),[filter,setFilter]=useState('all');
  const [selected,setSelected]=useState([]),[menu,setMenu]=useState(null),[removing,setRemoving]=useState(false);
+ const actions=useMenuDismiss(menu!==null,()=>setMenu(current=>current===menu?null:current));
  const [hideRead,setHideRead]=useState(false);
  const members=useMemo(()=>shelfEntries(snapshot,shelf,books),[snapshot,shelf,books]);
  const order=members.filter(member=>!member.missing).map(member=>member.book.id);
@@ -140,16 +142,16 @@ export function ShelfDetail({snapshot,shelf,books,busy,online,onRead,onDetails,o
       {readingLabel(book,copy?.state)}</button>
      <button className="offline-shelf-download" aria-label={downloadLabel} title={downloadLabel}
       disabled={locked||!!copy||!online||!version} onClick={()=>onDownload(book,version,snapshot)}><Download size={18} aria-hidden="true"/></button>
-     {online&&<button className="offline-collection-more" type="button" aria-label={'更多：'+book.title} aria-expanded={menu===book.id} disabled={locked} onClick={()=>setMenu(menu===book.id?null:book.id)}><Ellipsis size={19} aria-hidden="true"/></button>}
+     {online&&<button ref={menu===book.id?actions.trigger:null} className="offline-collection-more" type="button" aria-label={'更多：'+book.title} aria-expanded={menu===book.id} disabled={locked} onClick={()=>setMenu(menu===book.id?null:book.id)}><Ellipsis size={19} aria-hidden="true"/></button>}
     </>}</div>}
-    {!managing&&!sorting&&menu===book.id&&online&&<div className="offline-collection-menu"><button className="offline-collection-remove" type="button" onClick={()=>void remove([book.id],book.title)}><Minus size={16} aria-hidden="true"/>从此书单移出</button></div>}
+    {!managing&&!sorting&&menu===book.id&&online&&<div ref={actions.panel} className="offline-collection-menu"><button className="offline-collection-remove" type="button" onClick={()=>void remove([book.id],book.title)}><Minus size={16} aria-hidden="true"/>从此书单移出</button></div>}
    </li>;
   })}</ol>:<div className="offline-empty"><p>{members.length?'没有符合条件的图书。':'这份书单还没有图书。'}</p>
    {members.length>0&&<button type="button" onClick={()=>{setFilter('all');setQuery('');setSelected([]);}}>清除筛选</button>}</div>}
  </section>;
 }
 
-export function Notes({books,readingKey,hash,loading,refresh}){
+export function Notes({books,readingKey,hash,loading,refresh,onOpenOnline,connected}){
  const [edit,setEdit]=useState(null),[text,setText]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
  const save=async event=>{
   event.preventDefault();
@@ -168,13 +170,14 @@ export function Notes({books,readingKey,hash,loading,refresh}){
   const {book,state}=entry;
   const source=state.syncTarget??(!entry.local?{origin:entry.origin,library:entry.library,book:book.id}:null);
   const bookKey=source?[source.origin,source.library,source.book].join('|'):'phone|'+book.id;
-  return visibleNotes(state).filter(note=>!note.version_id||note.version_id===entry.version.id).map(note=>({
+  return notesForVersion(entry).map(note=>({
    entry,note,bookKey,title:book.title,author:book.author,sourceHref:entry.released?undefined:readingKey(entry.key,note.id),
   }));
  }),[books,readingKey]);
  return <><NoteLibrary rows={rows} hash={hash} base="#notes" loading={loading}
   exportActions={items=>items.length>0&&<button onClick={()=>setText(notesMarkdown(items))}>导出笔记（{items.length}）</button>}
-  noteActions={row=><>
+  noteActions={row=>row.entry.onlineOnly?
+   <button disabled={!connected} onClick={()=>onOpenOnline(row.entry,row.note)}>查看 NAS 原文</button>:<>
    {!row.sourceHref&&<small>重新下载或导入原件后可回到原文</small>}
    <button onClick={()=>{setError('');setEdit(row);}}>编辑注释</button>
   </>}/>
@@ -202,8 +205,8 @@ export function Stats({books,rows,connected}){
    <button aria-pressed={remote} disabled={!connected} onClick={()=>setScope('nas')}>NAS 统计</button>
   </div>
   {remote?<Statistics fetchStats={nasStatistics}/>:<>
-   <p className="report-scope">本机累计记录，按手机时区统计。{connected?'与 NAS 数据分开显示。':'连接 NAS 后可查看服务器记录。'}</p>
-   {rows.some(r=>r.seconds)?<LocalStats books={books} rows={rows}/>:<p className="offline-empty">本机暂无阅读时长。{connected&&<button onClick={()=>setScope('nas')}>查看 NAS 统计</button>}</p>}
+   <p className="report-scope">包含在 App 内在线阅读的时长。笔记含划线，书签单独统计。{connected?'与 NAS 数据分开显示。':'连接 NAS 后可查看服务器记录。'}</p>
+   <LocalStats books={books} rows={rows}/>
   </>}
  </>;
 }
@@ -212,7 +215,18 @@ function LocalStats({books,rows}){
  const [limit,setLimit]=useState(24);
  const daily={},totals={seconds:0,words:0};
  const index=new Map(books.map(entry=>[entry.key,entry]));
- const ranked=rows.filter(row=>index.has(row.book)).sort((a,b)=>b.seconds-a.seconds);
+ const noteIds=new Set(),bookmarks=new Set();
+ const byKey=new Map(rows.map(row=>[row.book,row]));
+ const ranked=[];
+ for(const entry of books){
+  const notes=notesForVersion(entry);
+  const scope=entry.state.syncTarget??entry;
+  for(const n of notes)(n.kind==='bookmark'?bookmarks:noteIds).add([scope.origin,scope.library,n.id].join('|'));
+  const row=byKey.get(entry.key);
+  if(notes.length||row?.seconds)ranked.push({book:entry.key,days:{},seconds:0,words:0,...row,
+   noteCount:notes.filter(n=>n.kind!=='bookmark').length});
+ }
+ ranked.sort((a,b)=>b.seconds-a.seconds);
  for(const row of ranked){
   totals.seconds+=row.seconds;totals.words+=row.words;
   for(const [date,seconds] of Object.entries(row.days))daily[date]=(daily[date]??0)+seconds;
@@ -221,12 +235,12 @@ function LocalStats({books,rows}){
  const max=Math.max(1,...week.map(item=>item.value));
  return <section className="offline-stats">
   <ReadingReview rows={ranked.map(row=>({title:title(index.get(row.book)),days:row.days}))}/>
-  <div className="offline-metrics">{[[books.filter(entry=>!entry.released).length,'本机图书'],[duration(totals.seconds),'阅读时间'],[Object.keys(daily).length,'阅读天数'],[totals.words.toLocaleString('zh-CN'),'已读字词']].map(([value,label])=><div key={label}><span>{label}</span><strong>{value}</strong></div>)}</div>
+  <div className="offline-metrics">{[[books.filter(entry=>!entry.released).length,'本机图书'],[duration(totals.seconds),'阅读时间'],[Object.keys(daily).length,'阅读天数'],[totals.words.toLocaleString('zh-CN'),'已读字词'],[noteIds.size,'本机笔记'],[bookmarks.size,'书签']].map(([value,label])=><div key={label}><span>{label}</span><strong>{value}</strong></div>)}</div>
   <div className="offline-panel"><h2><BarChart3 size={19}/>最近 7 天</h2>
    <ul className="offline-bars">{week.map(({day,value})=><li key={day}><span>{day.slice(5)}</span><meter aria-label={day+'阅读时长'} aria-valuetext={duration(value)} min={0} max={max} value={value}/><span>{duration(value)}</span></li>)}</ul>
   </div>
   <div className="offline-panel"><h2>每本书</h2>{!ranked.length?<p>本机阅读后，时间和字词数会记录在这里。</p>:
-   <ul className="offline-stat-books">{ranked.slice(0,limit).map(row=><li key={row.book}><strong className="book-title-preview">{title(index.get(row.book))}</strong><span>{duration(row.seconds)} · {Object.keys(row.days).length} 天 · {row.words.toLocaleString('zh-CN')} 字词</span></li>)}</ul>}
+   <ul className="offline-stat-books">{ranked.slice(0,limit).map(row=><li key={row.book}><strong className="book-title-preview">{title(index.get(row.book))}</strong><span>{duration(row.seconds)} · {Object.keys(row.days).length} 天 · {row.words.toLocaleString('zh-CN')} 字词 · {row.noteCount} 条笔记</span></li>)}</ul>}
    {ranked.length>limit&&<button onClick={()=>setLimit(limit+24)}>查看更多</button>}
   </div>
  </section>;

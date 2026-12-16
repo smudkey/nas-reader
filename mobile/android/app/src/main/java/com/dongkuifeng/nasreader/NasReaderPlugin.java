@@ -3,6 +3,10 @@ package com.dongkuifeng.nasreader;
 import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.ResultReceiver;
 import android.webkit.CookieManager;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
@@ -159,8 +163,7 @@ public final class NasReaderPlugin extends Plugin {
 
     @PluginMethod public void openOnlineBook(PluginCall call) {
         String book = call.getString("book", ""), version = call.getString("version", ""), origin = call.getString("origin", "");
-        if (!book.matches("[0-9a-f]{32}") || !version.matches("[0-9a-f]{32}")
-) {
+        if (!book.matches("[0-9a-f]{32}") || !version.matches("[0-9a-f]{32}")) {
             call.reject("图书或 NAS 地址已变化，请刷新书库。");
             return;
         }
@@ -277,8 +280,21 @@ public final class NasReaderPlugin extends Plugin {
                     if (getActivity().isFinishing() || getActivity().isDestroyed()) { busy.set(false); return; }
                     if(!origin.toString().equals(profiles().origin())) {busy.set(false);call.reject("连接已变化，请重试。");return;}
                     NasProfiles.startReader();
-                    getActivity().startActivity(new Intent(getContext(), ReaderActivity.class)
-                        .putExtra("origin", origin.toString()).putExtra("readPath", path));
+                    Intent intent=new Intent(getContext(),ReaderActivity.class)
+                        .putExtra("origin", origin.toString()).putExtra("readPath", path);
+                    String reading=call.getString("reading","");
+                    if(path.startsWith("/#/read/")&&reading.matches("[0-9a-f]{32}")){
+                        intent.putExtra("recordReceiver",new ResultReceiver(new Handler(Looper.getMainLooper())){
+                            @Override protected void onReceiveResult(int code, Bundle data){
+                                if(data==null||getActivity()==null||getActivity().isDestroyed())return;
+                                JSObject event=new JSObject();
+                                event.put("reading",reading);
+                                event.put("payload",data.getString("payload",""));
+                                notifyListeners("deviceReading",event);
+                            }
+                        });
+                    }
+                    getActivity().startActivity(intent);
                     busy.set(false);
                     call.resolve();
                 });

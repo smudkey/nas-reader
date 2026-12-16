@@ -1,6 +1,7 @@
 import {Capacitor,registerPlugin} from '@capacitor/core';
 import {partition,allBooks,librarySnapshot,getState,getContent,getOriginal,getOcrState,storePdfPageResults,mirroredPdfPage,updateState,saveDownload,discardDownload,getLocalData,updateLocalData,patchBookMetadata} from './offline-db.mjs';
 import {undoHighlight,newReadingState,editProgress,beginProgress,applyProgress,clearMatchingProgressConflict,reconcileRemoteProgress,hasChanges,editNote,visibleNotes,applyNote,downloadedFor} from './offline-state.mjs';
+import {deviceChange,deviceKey} from './device-reading.mjs';
 import {recordLocal} from './local-collection.mjs';
 import {projectShelves,shelfCacheKey,queueShelfMembership,removeShelfMembership} from './nas-shelves.mjs';
 import {exchangePdfPages,reusablePdfText} from './pdf-text-sync.mjs';
@@ -94,11 +95,33 @@ export async function nasOverview(origin){
  await updateLocalData(overviewKey(origin),()=>result);
  return result;
 }
+const openReadings=new Map();
+let deviceListener;
+async function registerDeviceReader(source,book,version){
+ deviceListener??=native.addListener('deviceReading',async event=>{
+  const binding=openReadings.get(event.reading);
+  if(!binding||typeof event.payload!=='string'||event.payload.length>300000)return;
+  try{
+   const change=deviceChange(binding,JSON.parse(event.payload));
+   if(!change)return;
+   await updateLocalData('reading:'+deviceKey(binding),change);
+   if(!document.hidden)window.dispatchEvent(new Event('offline-activity'));
+  }catch{window.dispatchEvent(new CustomEvent('reader-toast',{detail:'本机阅读记录暂未保存，请检查存储空间。'}));}
+ }).catch(error=>{deviceListener=null;throw error;});
+ await deviceListener;
+ const reading=uuid();
+ const {origin,library}=source;
+ openReadings.set(reading,{origin,library,book:book.id,version:version.id,title:book.title||'在线图书',author:book.author||''});
+ if(openReadings.size>4)openReadings.delete(openReadings.keys().next().value);
+ return reading;
+}
 export const openOnlineBook=async(source,book,version,restart=false,passage)=>{
  if(source.origin!==await profile())throw new Error('NAS 地址已切换，请重新载入书库。');
  const current=await identity();
  if(current.library!==source.library)throw new Error('NAS 书库已切换，请重新载入。');
- return native.openOnlineBook({origin:source.origin,book:book.id,version:version.id,restart,passage});
+ const reading=await registerDeviceReader(source,book,version);
+ try{return await native.openOnlineBook({origin:source.origin,book:book.id,version:version.id,restart,passage,reading});}
+ catch(error){openReadings.delete(reading);throw error;}
 };
 const identity=async()=>{
  let result;

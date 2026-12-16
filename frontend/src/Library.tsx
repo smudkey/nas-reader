@@ -1,3 +1,4 @@
+import {useMenuDismiss} from './useMenuDismiss';
 import {useAdmin} from './account';
 import {BookCompanion,Chapters,AssociateVersion} from './BookCompanion';
 import PassageSearch from './PassageSearch';
@@ -215,6 +216,8 @@ export default function Library({books,counts,revision,shelves,filter,onRefresh,
 }
 export function BookDetail({book,shelves,onRefresh,onCoverChange,shelf,returnTo,returnLabel}:{returnTo:string;returnLabel:string;book:Book;shelves:Shelf[];onRefresh:()=>void;onCoverChange:(id:string,cover:BookCover)=>void;shelf?:Shelf}){
  const [editing,setEditing]=useState(false);
+ const [manageOpen,setManageOpen]=useState(false);
+ const manage=useMenuDismiss<HTMLElement>(manageOpen,()=>setManageOpen(false));
  const admin=useAdmin();
  const [editingCover,setEditingCover]=useState(false);
  const [adding,setAdding]=useState(false);
@@ -277,9 +280,9 @@ export function BookDetail({book,shelves,onRefresh,onCoverChange,shelf,returnTo,
   <section className="book-detail-metadata" aria-labelledby="publication-title">
    <div className="book-detail-section-head">
     <h2 id="publication-title">出版与版本</h2>
-    {admin&&<details className="book-detail-manage">
-     <summary><Ellipsis size={18} aria-hidden="true"/>管理图书</summary>
-     <div>
+    {admin&&<details className="book-detail-manage" open={manageOpen}>
+     <summary ref={manage.trigger} onClick={event=>{event.preventDefault();setManageOpen(open=>!open);}}><Ellipsis size={18} aria-hidden="true"/>管理图书</summary>
+     <div ref={manage.panel} onClick={event=>{if((event.target as Element).closest('button'))setManageOpen(false);}}>
       <button onClick={()=>setEditing(true)}><Pencil size={16} aria-hidden="true"/>编辑资料</button>
       <BookRemovalAction ids={[book.id]} removed={!!book.removed} onDone={()=>{onRefresh();go('/library');}}/>
      </div>

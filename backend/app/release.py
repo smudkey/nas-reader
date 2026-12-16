@@ -3,7 +3,7 @@ import json
 import os
 from pathlib import Path
 
-VERSION='1.2.18'
+VERSION='1.3.0'
 AUTHOR='Dong Kuifeng'
 FNOS_APP_ID='dk-nas-reader'
 

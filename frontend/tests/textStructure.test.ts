@@ -122,6 +122,86 @@ test('PDF hard wraps share a paragraph but explicit blanks, indents, sentences a
   assert.notEqual(blocks[7].group, blocks[8].group);
 });
 
+test('PDF folios follow the printed sequence, not physical indexes or numbers in the body',()=>{
+  const pages=[
+    section('１７\n正文中列出的数量：\n18\n统计说明。',21),
+    section('18\n2.1 技术概述\n第一个例子。',22),
+    section('19\n2.1.1 详细定义\n2024',23),
+  ];
+  const {blocks,outline}=buildTextStructure(pages,'Book','pdf');
+  assert.deepEqual(blocks.filter(b=>b.paragraph>=0).map(b=>[b.section,b.paragraph,b.text]),[
+    [21,1,'正文中列出的数量：'],[21,2,'18'],[21,3,'统计说明。'],
+    [22,1,'2.1 技术概述'],[22,2,'第一个例子。'],[23,1,'2.1.1 详细定义'],[23,2,'2024'],
+  ]);
+  assert.deepEqual(outline.filter(h=>h.paragraph>=0).map(h=>h.label),['2.1 技术概述','2.1.1 详细定义']);
+  assert.equal(source('17\n孤立的数字不一定是页码。','pdf')[0].text,'17');
+  assert.equal(buildTextStructure(pages,'Book','txt').blocks.filter(b=>b.paragraph===0).length,3);
+});
+
+test('PDF printed footers are omitted without breaking a sentence across adjacent original pages',()=>{
+  const pages=[section('在经过足够多次的练习之后，我们终于掌握了这项技\n— 41 —',50),
+               section('能。\n接下来讨论实际应用。\n— 42 —',51)];
+  const blocks=buildTextStructure(pages,'Book','pdf').blocks.slice(1);
+  assert.equal(blocks.length,3);
+  assert.equal(blocks[0].group,blocks[1].group);
+  assert.notEqual(blocks[1].group,blocks[2].group);
+  assert.deepEqual(blocks.map(b=>[b.section,b.paragraph]),[[50,0],[51,0],[51,1]]);
+  assert.equal(source('本页内容。\n第 12 页','pdf').length,1);
+});
+
+test('PDF generated line IDs allow reflow while indentation, headings, lists and nonadjacent pages stop joins',()=>{
+  const text='建立稳定的系统需要逐步改进工具数量\n以及使用方法。\n这是下一段尚未完成的文字内容\n另起一段讨论这个问题的解决方法\n第2章 新的起点\n1. 第一项\n2. 第二项\n这是最后一行尚未结束的内容';
+  const structure=text.split('\n').map((_,paragraph)=>({paragraph,group:'p6:'+paragraph,
+    spaceBefore:.63,indent:paragraph===0||paragraph===3}));
+  const parts=buildTextStructure([{...section(text,6),structure},section('另一页的内容。',8)],'Book','pdf').blocks.slice(1);
+  assert.equal(parts[0].group,parts[1].group);
+  for(let i=2;i<parts.length;i++)assert.notEqual(parts[i-1].group,parts[i].group);
+  assert.deepEqual(parts.slice(0,-1).map(b=>b.text),text.split('\n'));
+});
+
+test('numbered PDF emphasis flows across physical lines, retaining highlight addresses and a single outline entry',()=>{
+ const lines=['这有三个道理。','1.','比起巨大的回报，财富的安全更重要。只要财务安全，你就知',
+   '道你总能得到最大的回报，因为只要你坚持足够长的时间，复','利就会创造奇迹。','接下来是普通正文。','2.','规划很重要，但每项规划中最重要的部分是对意外做好预案。'];
+ const structure=lines.map((_,paragraph)=>[2,3,4,7].includes(paragraph)
+   ?{paragraph,kind:'heading' as const,level:3,fontScale:1.279}:{paragraph,fontScale:.99});
+ const {blocks,outline}=buildTextStructure([{...section(lines.join('\n'),48),structure}],'Book','pdf');
+ const parts=blocks.slice(1);
+ assert.deepEqual(parts.map(b=>[b.section,b.paragraph,b.text]),lines.map((s,i)=>[48,i,s]));
+ assert.deepEqual(parts.map(b=>b.group),[0,1,1,1,1,5,6,6].map(i=>'s48:p'+i));
+ assert.ok(parts.slice(1,5).every(b=>b.kind==='heading'&&b.fontScale===1.279));
+ assert.equal(parts[2].separator,'\u202f');
+ assert.deepEqual(outline.slice(1).map(h=>h.label),['1. '+lines.slice(2,5).join(''),'2. '+lines[7]]);
+});
+
+test('PDF markers stay attached across adjacent pages but never consume a different item, figure or chapter',()=>{
+ const h={kind:'heading' as const,level:3,fontScale:1.25};
+ const pages=[section('上段正文。\n2.\n第 20 页',20),
+   {...section('第 21 页\n这里是一个还未说完的长句，需要继\n续说明。\n3.\n4.\n图 1 示例\n5.\n第六章 结语',21),
+     structure:[{paragraph:1,...h,group:'p21:1'},{paragraph:2,...h,group:'p21:2'}]}];
+ const {blocks,outline}=buildTextStructure(pages,'Book','pdf');
+ assert.deepEqual(blocks.slice(1).map(b=>b.group),['s20:p0','s20:p1','s20:p1','s20:p1','s21:p3','s21:p4','s21:p5','s21:p6','s21:p7']);
+ assert.equal(outline[1].label,'2. 这里是一个还未说完的长句，需要继续说明。');
+ const plain=source('（一）\n正文内容。\n2.\n\n下一段正文。','pdf');
+ assert.equal(plain[0].group,plain[1].group);
+ assert.notEqual(plain[2].group,plain[3].group);
+});
+
+test('a Chinese PDF marker starts its own group and carries unpunctuated bold lines',()=>{
+ const lines=['这段正文没有标点也不应该吞掉下一项','（二）','长时间持有可以帮助我们度过市场的',
+  '不同阶段并从增长中获得长期的','回报。','正文。'];
+ const structure=[2,3,4].map(paragraph=>({paragraph,kind:'heading' as const,level:3,fontScale:1.28}));
+ const {blocks}=buildTextStructure([{...section(lines.join('\n')),structure}],'Book','pdf');
+ assert.deepEqual(blocks.slice(1).map(b=>b.group),[0,1,1,1,1,5].map(i=>'s0:p'+i));
+});
+
+test('PDF display lines preserve separate titles, explicit spacing and deliberate group boundaries',()=>{
+ const lines=['第一章 关于学习习惯的养成与保持','下一章的标题需要完整而且独立','独立标题，不能误并','第三个标题，不能误并','短标题','结语'];
+ const structure=lines.map((_,paragraph)=>({paragraph,kind:'heading' as const,level:2,fontScale:1.3,
+   ...(paragraph===2?{spaceBefore:2}:paragraph===3?{group:'custom'}:{})}));
+ const {outline}=buildTextStructure([{...section(lines.join('\n')),structure}],'Book','pdf');
+ assert.deepEqual(outline.slice(1).map(h=>h.label),lines);
+});
+
 test('PDF whitespace-only separators and lists prevent accidental paragraph merging', () => {
   const blocks = source('This is a long unfinished paragraph\n \nThe next paragraph starts separately\n- first list item\n- second list item\nBody after the list', 'pdf');
   assert.notEqual(blocks[0].group, blocks[2].group);

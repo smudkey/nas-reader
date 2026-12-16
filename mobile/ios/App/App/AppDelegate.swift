@@ -314,6 +314,11 @@ final class NasReaderPlugin: CAPPlugin, CAPBridgedPlugin {
                         return
                     }
                     let reader = NasWebViewController(origin: origin, path: path)
+                    if path.hasPrefix("/#/read/"), let reading = call.getString("reading"), NasOfflineTransport.id(reading) {
+                        reader.recordReading = { [weak self] value in
+                            self?.notifyListeners("deviceReading", data: ["reading": reading, "payload": value])
+                        }
+                    }
                     reader.modalPresentationStyle = .fullScreen
                     UserDefaults.standard.set(origin.absoluteString, forKey: "nasReaderOrigin")
                     presenter.present(reader, animated: true) { call.resolve() }
@@ -532,6 +537,7 @@ private final class NasReadingBarsHandler: NSObject, WKScriptMessageHandler {
 }
 
 private final class NasWebViewController: UIViewController, WKNavigationDelegate, WKUIDelegate {
+    var recordReading: ((String) -> Void)?
     private let origin: URL
     private let path: String
     private var web: WKWebView!
@@ -572,6 +578,15 @@ private final class NasWebViewController: UIViewController, WKNavigationDelegate
                 self.dismiss(animated: true)
             }
             configuration.userContentController.add(tasks, name: "NasTaskWindow")
+        }
+        if recordReading != nil {
+            let handler = NasReadingBarsHandler { [weak self] message in
+                guard let self, message.frameInfo.isMainFrame,
+                      let url = message.frameInfo.request.url, NasOrigin.matches(self.origin, url),
+                      let payload = message.body as? String, payload.utf16.count <= 300000 else { return }
+                self.recordReading?(payload)
+            }
+            configuration.userContentController.add(handler, name: "NasDeviceReading")
         }
         let bars = NasReadingBarsHandler { [weak self] message in
             guard let self, message.frameInfo.isMainFrame,
