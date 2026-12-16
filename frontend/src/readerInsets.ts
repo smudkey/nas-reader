@@ -1,14 +1,18 @@
-/** Only pinned controls reserve space. Immersive overlays leave page geometry unchanged. */
-export function observeReaderInsets(root:HTMLElement,shown:boolean,Observer:typeof ResizeObserver=ResizeObserver){
+/** Pinned bars inset the whole reader body. Floating bars inset only its panels. */
+export function observeReaderInsets(root:HTMLElement,pinned:boolean,Observer:typeof ResizeObserver=ResizeObserver){
  const header=root.querySelector<HTMLElement>('.reader-header');
  const scale=root.querySelector<HTMLElement>('.reader-scale-bar')||root.querySelector<HTMLElement>('.pdf-toolbar');
  const footer=root.querySelector<HTMLElement>('.reader-footer');
  const measure=()=>{
   const height=(element:HTMLElement|null)=>Math.ceil(element?.getBoundingClientRect().height||0);
   const headerHeight=height(header);
+  const top=headerHeight+(scale?.parentElement&&scale.parentElement!==root?0:height(scale));
+  const bottom=height(footer);
   root.style.setProperty('--reader-header-height',headerHeight+'px');
-  root.style.setProperty('--reader-top-space',(shown?headerHeight+(scale?.parentElement&&scale.parentElement!==root?0:height(scale)):0)+'px');
-  root.style.setProperty('--reader-bottom-space',(shown?height(footer):0)+'px');
+  root.style.setProperty('--reader-top-space',(pinned?top:0)+'px');
+  root.style.setProperty('--reader-bottom-space',(pinned?bottom:0)+'px');
+  root.style.setProperty('--reader-panel-top',(pinned?0:top)+'px');
+  root.style.setProperty('--reader-panel-bottom',(pinned?0:bottom)+'px');
  };
  measure();
  const observer=new Observer(measure);

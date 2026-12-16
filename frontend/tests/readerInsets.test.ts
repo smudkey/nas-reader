@@ -46,3 +46,18 @@ test('a PDF original-page toolbar reserves space above the document instead of c
  assert.equal(f.properties.get('--reader-top-space'),'168px');
  stop();
 });
+
+test('immersive panels follow both floating bars without moving the page or counting nested zoom tools twice',()=>{
+ const f=fixture();
+ const zoom={parentElement:f.root.querySelector('.reader-header'),getBoundingClientRect:()=>({height:44})};
+ const root={...f.root,querySelector:(name:string)=>name==='.reader-scale-bar'?zoom:f.root.querySelector(name)};
+ const observe=(insets as any).observeReaderInsets;
+ const stop=observe(root,false,f.Observer);
+ const space=()=>['top-space','bottom-space','panel-top','panel-bottom'].map(key=>f.properties.get('--reader-'+key));
+ assert.deepEqual(space(),['0px','0px','110px','57px']);
+ f.sizes.set('.reader-header',52.5);f.sizes.set('.reader-footer',88);f.resize();
+ assert.deepEqual(space(),['0px','0px','53px','88px']);
+ stop();
+ observe(root,true,f.Observer)();
+ assert.deepEqual(space(),['53px','88px','0px','0px']);
+});

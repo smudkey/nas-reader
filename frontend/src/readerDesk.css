@@ -201,9 +201,19 @@
 .reader-desk .reader-theme-picker legend{font-size:13px;font-weight:600}
 .reader-desk .settings-panel button:focus-visible{outline:2px solid var(--reader-accent);outline-offset:1px}
 .reader-desk .reader-utilities .icon-button{flex:1}
+/* Keep floating controls off the panels without resizing the page behind them. */
+.reader-desk.is-immersive .reader-body>.reader-panel{
+ --panel-bottom:calc(var(--reader-panel-bottom,0px) + var(--reader-keyboard-gap,0px));
+ --panel-room:calc(100% - var(--reader-panel-top,0px) - var(--panel-bottom));
+ position:absolute;top:var(--reader-panel-top,0px);bottom:var(--panel-bottom);
+ overflow-y:auto;overscroll-behavior:contain
+}
+.reader-desk.is-immersive .reader-navigator{left:0}
+.reader-desk.is-immersive .settings-panel{right:0}
 @media(max-width:760px){
- .reader-desk.reader-refined .settings-panel{max-height:min(64dvh,90%);padding:12px 18px calc(14px + env(safe-area-inset-bottom,0px))}
- .reader-desk.reader-refined .settings-panel[data-tab="常用"]{max-height:min(54dvh,92%)}
+ .reader-desk.is-immersive .reader-body>.settings-panel{top:auto}
+ .reader-desk.reader-refined .settings-panel{max-height:min(64dvh,90%,var(--panel-room,100%));padding:12px 18px calc(14px + env(safe-area-inset-bottom,0px))}
+ .reader-desk.reader-refined .settings-panel[data-tab="常用"]{max-height:min(54dvh,92%,var(--panel-room,100%))}
  .reader-desk .settings-panel .section-heading{margin:0 0 4px;top:-12px;padding:0 0 5px}
  .reader-desk .compact-reader-tools{gap:3px}
  .reader-desk .settings-panel .reader-theme-picker{margin:8px 0 14px}
@@ -217,7 +227,7 @@
  .reader-desk .reader-format{display:none}
 }
 @media(max-height:530px){
- .reader-desk.reader-refined .settings-panel[data-tab]{max-height:100%;border-radius:0}
+ .reader-desk.reader-refined .settings-panel[data-tab]{max-height:var(--panel-room,100%);border-radius:0}
 }
 .reader-refined .reading-text.text-page-content .chapter-start:not(:first-child){break-before:var(--chapter-break,auto)}
 .reader-refined .reading-text.text-page-content .front-title:has(+.text-reflow-heading){font-size:.86em!important;font-weight:500;letter-spacing:.09em;margin:0 0 .6em!important;opacity:.76}

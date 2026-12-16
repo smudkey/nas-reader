@@ -11,12 +11,12 @@
 ```sh
 docker version
 docker compose version
-git clone --branch v1.3.0 https://github.com/smudkey/nas-reader.git
+git clone --branch v1.3.0-r2 https://github.com/smudkey/nas-reader.git
 cd nas-reader
 cp .env.example .env
 ```
 
-也可以下载 [1.3.0 的源码压缩包](https://github.com/smudkey/nas-reader/releases/tag/v1.3.0)，在 NAS 解压后进入有 `compose.yaml` 的项目根目录，再复制配置文件。
+也可以下载 [1.3.0 修订版 2 的源码压缩包](https://github.com/smudkey/nas-reader/releases/tag/v1.3.0-r2)，在 NAS 解压后进入有 `compose.yaml` 的项目根目录，再复制配置文件。
 
 ### 2. 创建目录并配置 .env
 

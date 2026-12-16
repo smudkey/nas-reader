@@ -2,7 +2,7 @@
 
 把 NAS 上的电子书整理成一家人都能用的私人书库。用浏览器翻书、做笔记，出门前把想看的书下载到 Android 手机或平板，离线也能读。没有 NAS 时，Android 客户端也可以独立使用。
 
-**1.3.0** · [下载 Android APK](https://github.com/smudkey/nas-reader/releases/download/v1.3.0/nas-reader-android-1.3.0.apk) · [更新说明与校验文件](https://github.com/smudkey/nas-reader/releases/latest) · [安装与部署](#开始使用) · 作者：Dong Kuifeng
+**1.3.0 修订版 2** · [下载 Android APK](https://github.com/smudkey/nas-reader/releases/download/v1.3.0-r2/nas-reader-android-1.3.0.apk) · [更新说明与校验文件](https://github.com/smudkey/nas-reader/releases/latest) · [安装与部署](#开始使用) · 作者：Dong Kuifeng
 
 ![NAS 书库网页版首页，展示最近阅读、全部图书和真实封面缩略图](docs/screenshots/library.png)
 
@@ -14,7 +14,7 @@
 - **多人共用**：共享同一套藏书，每位读者独立保存书单、进度、笔记和统计。
 - **跨设备续读**：Android 可按本下载，联网后同步进度与笔记。在家可优先连接局域网，外出可通过 Tailscale 或 HTTPS 访问。
 
-**1.3.0 更新**：改善 PDF 页码过滤、断行和编号衔接。沉浸阅读时可临时呼出工具栏，正文保持原位。手机和平板的列表新增封面，在线阅读未下载的书也会记录本机阅读时长和笔记。
+**1.3.0 更新**：改善 PDF 页码过滤、断行和编号衔接。沉浸阅读时，设置、导航和朗读面板显示在上下工具栏之间，正文保持原位。手机和平板的列表新增封面，在线阅读未下载的书也会记录本机阅读时长和笔记。
 
 [导入与维护](docs/import-workflow.md) · [多用户管理](docs/reader-accounts.md) · [书单与阅读报告](docs/discovery-and-reports.md) · [阅读器设置](docs/reader-v2.2.md) · [Android 连接与同步](mobile/README.md#连接)
 
@@ -40,7 +40,7 @@
 2. **下载源码并创建配置。** 在 NAS 上选择存放项目的目录，执行：
 
    ```sh
-   git clone --branch v1.3.0 https://github.com/smudkey/nas-reader.git
+   git clone --branch v1.3.0-r2 https://github.com/smudkey/nas-reader.git
    cd nas-reader
    cp .env.example .env
    ```
