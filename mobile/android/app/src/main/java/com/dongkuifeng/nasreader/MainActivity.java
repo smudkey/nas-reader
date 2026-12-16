@@ -1,5 +1,7 @@
 package com.dongkuifeng.nasreader;
 
+import android.net.ConnectivityManager;
+import android.net.Network;
 import android.os.Bundle;
 import android.os.Build;
 import android.view.ViewGroup;
@@ -11,9 +13,40 @@ import androidx.core.view.WindowInsetsCompat;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
+    private ConnectivityManager.NetworkCallback routeListener;
+
     @Override public void onCreate(Bundle state) {
         registerPlugin(NasReaderPlugin.class);
         super.onCreate(state);
+        // VPN -> Wi-Fi can change the default route without an online event in WebView.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+            ConnectivityManager manager = getSystemService(ConnectivityManager.class);
+            ConnectivityManager.NetworkCallback listener = new ConnectivityManager.NetworkCallback() {
+                private Network current = manager.getActiveNetwork();
+                @Override public void onAvailable(Network network) {
+                    if (network.equals(current)) return;
+                    current = network;
+                    routeChanged();
+                }
+                @Override public void onLost(Network network) {
+                    if (!network.equals(current)) return;
+                    current = null;
+                    routeChanged();
+                }
+                private void routeChanged() {
+                    runOnUiThread(() -> {
+                        if (routeListener == this && bridge != null && !isFinishing())
+                            bridge.triggerWindowJSEvent("nas-network-change");
+                    });
+                }
+            };
+            try {
+                manager.registerDefaultNetworkCallback(listener);
+                routeListener = listener;
+            } catch (RuntimeException unavailable) {
+                // Foreground checks and manual refresh still work without a callback.
+            }
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && bridge != null) {
             WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
             getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
@@ -38,5 +71,13 @@ public class MainActivity extends BridgeActivity {
                 else finish();
             }
         });
+    }
+
+    @Override public void onDestroy() {
+        if (routeListener != null) {
+            getSystemService(ConnectivityManager.class).unregisterNetworkCallback(routeListener);
+            routeListener = null;
+        }
+        super.onDestroy();
     }
 }

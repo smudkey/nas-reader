@@ -1,6 +1,6 @@
 import {useEffect,useState} from 'react';
 import {Dialog} from '@reader/components.tsx';
-import {cachedNasOverview,nasOverview} from './offline-client.mjs';
+import {cachedNasOverview,canTryNas,nasOverview} from './offline-client.mjs';
 import {version} from '../package.json';
 
 const productName='NAS 书库',author='Dong Kuifeng';
@@ -13,7 +13,7 @@ export default function ProductInfo({origin,onClose}){
   void (async()=>{
    const cached=await Promise.resolve(cachedNasOverview(origin)).catch(()=>null);
    if(live&&cached)setSummary(cached);
-   if(!navigator.onLine){if(live)setState('offline');return;}
+   if(!canTryNas()){if(live)setState('offline');return;}
    try{const current=await nasOverview(origin);if(live){setSummary(current);setState('connected');}}
    catch(error){if(live)setState(String(error.code)==='401'?'login':'offline');}
   })();

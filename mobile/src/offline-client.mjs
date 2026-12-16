@@ -26,6 +26,9 @@ function writeCatalog(task){
  return ordering=pending;
 }
 export const offlineActive=()=>Capacitor.isNativePlatform();
+// After VPN teardown WebView can stay offline even while Android can reach
+// a LAN server. This only permits a probe; the NAS response decides availability.
+export const canTryNas=()=>navigator.onLine||Capacitor.getPlatform()==='android';
 export const readingChrome=fullscreen=>native.setReadingFullscreen({fullscreen});
 export const readingAwake=enabled=>native.setReadingKeepScreenOn({enabled});
 export const androidReadingSpeech=()=>offlineActive()&&Capacitor.getPlatform()==='android'?readingSpeech:undefined;
@@ -47,7 +50,7 @@ export async function importOrigin(){
 }
 let selecting,lastSelection=0;
 export async function selectConnection(force=false){
- if(Capacitor.getPlatform()!=='android'||running||ordering||pdfBackground)return;
+ if(Capacitor.getPlatform()!=='android'||!force&&(running||ordering||pdfBackground))return;
  if(selecting)return selecting;
  if(!force&&Date.now()-lastSelection<10000)return;
  lastSelection=Date.now();
@@ -75,7 +78,7 @@ export async function nasNotes(body,signal){
 }
 export async function nasStatistics(path){
  const origin=await profile();
- if(!origin||!navigator.onLine)throw new Error('NAS 未连接，请查看本机统计。');
+ if(!origin||!canTryNas())throw new Error('NAS 未连接，请查看本机统计。');
  const data=await request('/api'+path);
  if(origin!==await profile())throw new Error('书库地址已变化，请重试。');
  return data;
@@ -466,7 +469,7 @@ async function exchangePdfBook(entry,origin,info,preferred,upload){
 }
 
 export async function prepareNasPdfText(entry,page){
- if(!offlineActive()||!navigator.onLine)return;
+ if(!offlineActive()||!canTryNas())return;
  const inspect=async()=>{
   const origin=await importOrigin();
   if(!origin||!allowedPdf(entry,origin))return;
@@ -488,7 +491,7 @@ function refreshPdfText(books,origin,info){
  if(pdfBackground||!info.capabilities?.includes('pdf-text')||!books.length)return;
  pdfBackground=(async()=>{
   for(const entry of books){
-   if(document.hidden||!navigator.onLine)break;
+   if(document.hidden||!canTryNas())break;
    const state=await getState(entry.key);
    if(!state||entry.local&&!state.syncTarget)continue;
    const preferred=Number(state.position?.section??0)+1;
@@ -584,7 +587,7 @@ async function syncImport(entry,origin,info){
 
 async function synchronize(pull,activeReader,exitedKey){
  await ordering?.catch(()=>{});
- if(!offlineActive()||!navigator.onLine)return {message:'当前离线，已保存本机记录。',reachable:false};
+ if(!offlineActive()||!canTryNas())return {message:'当前离线，已保存本机记录。',reachable:false};
  const p=await native.getProfile();
  if(p.temporary)return {message:pull?'公网 HTTP 不同步，请改用家庭局域网、Tailscale 或 HTTPS。':''};
  const origin=storageKey(p);
@@ -632,7 +635,8 @@ async function synchronize(pull,activeReader,exitedKey){
   await loadNasShelfSnapshot(origin,info);
  }catch(error){shelfProblem=error;}
  refreshPdfText(pdfBooks,origin,info);
- if(problem||shelfProblem)return {message:(problem?'部分记录暂未同步：':'NAS 书单暂未更新：')+((problem??shelfProblem).message||'连接失败'),
+ const catalogChanged=!!(added||existing||matched.some(book=>hasChanges(book.state)));
+ if(problem||shelfProblem)return {catalogChanged,message:(problem?'部分记录暂未同步：':'NAS 书单暂未更新：')+((problem??shelfProblem).message||'连接失败'),
   reachable:!['network','tls','401'].includes(String((problem??shelfProblem).code))};
  const states=await Promise.all(matched.map(book=>getState(book.key)));
  const messages=[];
@@ -643,7 +647,7 @@ async function synchronize(pull,activeReader,exitedKey){
  if(!messages.length&&states.some(state=>!state?.conflict&&hasChanges(state)))messages.push('仍有记录待同步，稍后会继续。');
  const success=shelfChanges?`已将 ${shelfChanges} 项书目同步到 NAS 书单。`:added||existing?`已同步 NAS：新增 ${added} 本，跳过相同原件 ${existing} 本。`:
   pull||matched.length?'已与 NAS 同步。':'';
- return {message:messages.join(' '),success:states.some(state=>state?.conflict)?'':success,reachable:true};
+ return {catalogChanged,message:messages.join(' '),success:states.some(state=>state?.conflict)?'':success,reachable:true};
 }
 export function syncOffline(pull=false,activeReader=()=>'',exitedKey=''){
  const current=typeof activeReader==='function'?activeReader:()=>activeReader;

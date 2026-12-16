@@ -103,6 +103,7 @@ async function check(load=false){
 }
 window.addEventListener('focus',()=>void check());
 window.addEventListener('online',()=>void check());window.addEventListener('offline',()=>void check());
+window.addEventListener('nas-network-change',()=>{if(!document.hidden)void check();});
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)void check();});
 void check(true);
 const clearFeedback=()=>{address.removeAttribute('aria-invalid');message('');};

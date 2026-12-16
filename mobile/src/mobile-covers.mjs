@@ -1,6 +1,6 @@
 import {coverTarget,coverRemoteKey,decodeCover,displayCover,localCoverKey} from './cover-policy.mjs';
 import {getLocalData,getOriginal,updateBookCover,updateLocalData} from './offline-db.mjs';
-import {nasCover,offlineActive,originalUrl} from './offline-client.mjs';
+import {canTryNas,nasCover,offlineActive,originalUrl} from './offline-client.mjs';
 
 const boundedImage=12*1024*1024;
 const localTasks=new Map(),nasTasks=new Map(),changes=new Map();
@@ -117,7 +117,7 @@ export async function prepareMobileCover(book,entry,source){
  const {target,local,remote}=await cachedMobileCover(book,entry,source);
  if(local?.kind==='manual')return {cover:local,waiting:false};
  let current=remote,waiting=false;
- if(target&&offlineActive()&&navigator.onLine&&(!remote||remote.revision!==book.cover?.revision&&!!book.cover?.revision||book.cover?.state==='pending')){
+ if(target&&offlineActive()&&canTryNas()&&(!remote||remote.revision!==book.cover?.revision&&!!book.cover?.revision||book.cover?.state==='pending')){
   const response=await readNas(target).catch(()=>null);
   if(response?.state!=='pending'&&response)current=response;
   waiting=response?.state==='pending';

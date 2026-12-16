@@ -6,7 +6,8 @@ import {NotebookWorkspace} from '@reader/NotebookWorkspace.tsx';
 import {OfflineSpace,DownloadQueue} from './OfflineSpace.jsx';
 import {partition} from './offline-db.mjs';
 import {Dialog} from '@reader/components.tsx';
-import {nasDiscovery,nasNotes,openImportTasks,selectConnection,importOrigin} from './offline-client.mjs';
+import {canTryNas,nasDiscovery,nasNotes,openImportTasks,selectConnection,importOrigin} from './offline-client.mjs';
+import {createCatalogRecovery} from './catalog-recovery.mjs';
 import {useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {createRoot} from 'react-dom/client';
 import {BookOpen,Check,ChevronLeft,ChevronRight,Download,Plus,RefreshCw,Search,Sparkles,X} from 'lucide-react';
@@ -92,7 +93,7 @@ function OfflineApp(){
  const allReading=route==='#reading',importRoute=route==='#import';
  const wishOpen=route==='#wishlist';
  const section=selectedShelf||wishOpen?'shelves':menus.find(([value])=>route.split('?')[0]==='#'+value)?.[0]??'library';
- const [message,setMessage]=useState(''),[syncToast,setSyncToast]=useState(null),[online,setOnline]=useState(navigator.onLine);
+ const [message,setMessage]=useState(''),[syncToast,setSyncToast]=useState(null),[online,setOnline]=useState(canTryNas);
  const [nasReachable,setNasReachable]=useState(null),[productInfo,setProductInfo]=useState(false);
  const [detail,setDetail]=useState(null),[context,setContext]=useState(null);
  const [newShelf,setNewShelf]=useState(false),[shelfEditor,setShelfEditor]=useState(null);
@@ -101,7 +102,11 @@ function OfflineApp(){
  const [libraryView,setLibraryView]=useState(()=>readLibraryView('list'));
  const [data,setData]=useState({nasShelves:null,stats:[]}),[config,setConfig]=useState('');
  const historyBooks=useMemo(()=>deviceHistory(records,data.stats),[records,data.stats]);
- const operation=useRef(false),didEnter=useRef(false),modeRef=useRef(mode),catalogLoading=useRef(null),lastCatalog=useRef(0),picker=useRef(null);
+ const operation=useRef(false),didEnter=useRef(false),modeRef=useRef(mode),lastCatalog=useRef(0),picker=useRef(null);
+ const [catalogLoader]=useState(()=>createCatalogRecovery({
+  select:selectConnection,read:catalog,enabled:()=>modePreference()==='nas'&&!queryKey()&&canTryNas()
+ }));
+ const connectionNotice=useRef(''),routeEpoch=useRef(0);
  const pendingSync=useRef(null),fileTarget=useRef(null),heading=useRef(null),previousShelf=useRef('');
  const closing=useRef(new Set()),exitSave=useRef(null);
  const readingLocks=()=>[queryKey(),...closing.current];
@@ -117,55 +122,54 @@ function OfflineApp(){
   setBooks(entries);setData(localData);setConfig(origin);return entries;
  }finally{setLoaded(true);}};
  const notify=msg=>setMessage(msg);
- const viewLocal=()=>{setAvailability('all');setMode('local');setFilter('');setPage(1);};
- const fallback=msg=>{viewLocal();notify(msg);};
- const loadCatalog=async()=>{
-  // A manual refresh can supersede an older automatic request.
-  const request=catalog(catalogLimit.current);
-  catalogLoading.current=request;
+ const viewLocal=()=>{catalogLoader.cancel();setAvailability('all');setMode('local');setFilter('');setPage(1);};
+ const fallback=msg=>{viewLocal();setNasReachable(false);connectionNotice.current=msg;notify(msg);};
+ const loadCatalog=async force=>{
   try{
-   const result=await request;
-   if(catalogLoading.current!==request||modePreference()!=='nas'||!navigator.onLine)return;
+   const result=await catalogLoader.load(catalogLimit.current,force);
+   if(!result)return false;
    lastCatalog.current=Date.now();
-   setAvailable(result);setMode('nas');
+   setOnline(true);setNasReachable(true);setAvailable(result);setMode('nas');
+   setMessage(text=>text===connectionNotice.current?'':text);
+   return true;
   }catch(error){
-   if(catalogLoading.current===request)throw error;
-  }finally{
-   if(catalogLoading.current===request)catalogLoading.current=null;
+   fallback(errorText(error)+' 已显示本机书库。');
+   return false;
   }
  };
  const sync=async(pull=false,exitedKey='')=>{
   if(pull&&(operation.current||queryKey()))return;
   if(pull){
    operation.current=true;setBusy('sync');setSyncToast(null);
-   catalogLoading.current=null;
+   routeEpoch.current++;catalogLoader.cancel();
   }
+  const epoch=routeEpoch.current;
   let result;
   try{
-   if(pull&&!config){
+   if(pull&&(!offlineActive()||!await profile())){
+    if(modeRef.current==='nas')viewLocal();
     result={success:'本机书库已刷新。'};
    }else{
-    if(pull&&navigator.onLine)await selectConnection(true);
+    if(pull&&canTryNas()){
+     if(modePreference()==='nas'){
+      if(!await loadCatalog(true))return;
+     }else await selectConnection(true);
+    }
     const locks=()=>[queryKey(),...[...closing.current].filter(key=>key!==exitedKey)];
     result=await (exitedKey?syncAfterReading(exitedKey,locks):syncOffline(pull,readingLocks));
-    if(result.reachable!==undefined)setNasReachable(result.reachable);
-    if(pull&&modePreference()==='nas'){
-     if(!navigator.onLine||result.reachable===false)viewLocal();
-     else await loadCatalog();
-    }
+    // A partial note/shelf sync failure does not invalidate a working catalog.
+    if(epoch===routeEpoch.current&&modePreference()==='local'&&result.reachable!==undefined)setNasReachable(result.reachable);
+    if(pull&&result.catalogChanged&&modePreference()==='nas'&&!await loadCatalog(false))return;
    }
   }catch(error){
    result=null;
-   setNasReachable(false);
-   if(pull){
-    if(modeRef.current==='nas'&&reachableFailure(error))fallback(errorText(error)+' 已显示本机书库。');
-    else notify(errorText(error));
-   }
+   if(epoch===routeEpoch.current&&modePreference()==='local'&&reachableFailure(error))setNasReachable(false);
+   if(pull)notify(errorText(error));
   }finally{
    await refresh().catch(error=>{result=null;notify(errorText(error));});
    if(pull){operation.current=false;setBusy('');}
   }
-  if(!result)return;
+  if(!result||epoch!==routeEpoch.current)return;
   if(result.message)notify(result.message);
   else if(result.success){setSyncToast({text:result.success});if(pull)notify('');}
   window.dispatchEvent(new Event('offline-sync'));
@@ -183,7 +187,7 @@ function OfflineApp(){
      try{await save?.();}
      catch(e){notify(errorText(e));}
      try{
-      if(offlineActive()&&navigator.onLine)await sync(false,previous);
+      if(offlineActive()&&canTryNas())await sync(false,previous);
       else {closing.current.delete(previous);await refresh();}
      }catch(e){notify(errorText(e));}
      finally{closing.current.delete(previous);await refresh().catch(()=>{});setCheckingProgress(keys=>keys.filter(key=>key!==previous));}
@@ -192,37 +196,52 @@ function OfflineApp(){
    setRoute(location.hash);
    if(next)didEnter.current=true;
   };
-  let disposed=false;
+  let disposed=false,networkTimer;
   const show=async event=>{
    if(partition!==(localStorage.getItem('reader:partition')||'')){location.replace('/index.html#library');location.reload();return;}
-   setOnline(navigator.onLine);
+   setOnline(canTryNas());
    if(document.hidden)return;
    if(event&&!queryKey())void refresh().catch(error=>notify(errorText(error)));
    setLibraryView(readLibraryView('list'));
    if(modePreference()==='local'&&modeRef.current==='nas'&&!queryKey())viewLocal();
-   if(!navigator.onLine){if(modeRef.current==='nas'&&!queryKey())fallback('NAS 暂不可连接，已显示本机书库。');return;}
-   if(!queryKey()&&!operation.current&&!catalogLoading.current){
-    const selected=await selectConnection(event?.type==='online').catch(()=>null);
-    if(disposed||document.hidden||!navigator.onLine)return;
-    if(selected&&!selected.origin&&modeRef.current==='nas'&&!queryKey())viewLocal();
+   if(!canTryNas()){if(modeRef.current==='nas'&&!queryKey())fallback('NAS 暂不可连接，已显示本机书库。');return;}
+   if(operation.current||catalogLoader.pending)return;
+   if(!queryKey()){
+    const force=event?.type==='network'||event?.type==='visibilitychange'||event?.type==='focus'||event?.persisted;
+    if(modePreference()==='nas'){
+     if(force||modeRef.current!=='nas'||Date.now()-lastCatalog.current>15000){
+      if(!await loadCatalog(!!force))return;
+     }
+    }else await selectConnection(!!force).catch(()=>{});
    }
-   if(modePreference()==='nas'&&!queryKey()&&!operation.current&&!catalogLoading.current&&
-      (modeRef.current!=='nas'||Date.now()-lastCatalog.current>15000)){
-    void loadCatalog().catch(error=>fallback(errorText(error)+' 已显示本机书库。'));
-   }
-   if(!operation.current)void sync();
+   if(!disposed&&!document.hidden&&!operation.current)void sync();
   };
+  // VPN loss and Wi-Fi availability often fire together. Ignore old requests
+  // immediately, then recheck the selected route once Android has settled.
+  const networkChanged=()=>{
+   clearTimeout(networkTimer);
+   routeEpoch.current++;catalogLoader.cancel();
+   lastCatalog.current=0;
+   const reconnect=()=>{
+    if(disposed||document.hidden||queryKey())return;
+    if(operation.current){networkTimer=setTimeout(reconnect,750);return;}
+    void show({type:'network'});
+   };
+   networkTimer=setTimeout(reconnect,350);
+  };
+  const networkEvents=['online','offline','nas-network-change'];
+  for(const name of networkEvents)window.addEventListener(name,networkChanged);
   let deferred;
-  const draft=()=>{clearTimeout(deferred);deferred=setTimeout(()=>{if(!document.hidden&&navigator.onLine)void sync();},1600);};
+  const draft=()=>{clearTimeout(deferred);deferred=setTimeout(()=>{if(!document.hidden&&canTryNas())void sync();},1600);};
   const updateToast=e=>setToast(e.detail);
   const ocrWork=e=>setOcrWorking(e.detail);
   let ocrSync;
   const ocrProduced=e=>{
    dirtyPdfText(e.detail);
-   if(!ocrSync&&navigator.onLine&&!document.hidden)ocrSync=setTimeout(()=>{ocrSync=undefined;void sync();},4000);
+   if(!ocrSync&&canTryNas()&&!document.hidden)ocrSync=setTimeout(()=>{ocrSync=undefined;void sync();},4000);
   };
   const confirm=e=>e.detail.resolve(window.confirm(e.detail.message));
-  window.addEventListener('hashchange',hash);window.addEventListener('popstate',hash);window.addEventListener('online',show);window.addEventListener('offline',show);
+  window.addEventListener('hashchange',hash);window.addEventListener('popstate',hash);
   window.addEventListener('focus',show);window.addEventListener('pageshow',show);document.addEventListener('visibilitychange',show);
   window.addEventListener('reader-toast',updateToast);window.addEventListener('reader-confirm',confirm);
   window.addEventListener('offline-draft',draft);
@@ -232,8 +251,10 @@ function OfflineApp(){
   window.addEventListener('offline-activity',statistics);
   const timer=setInterval(show,30000);
   void refresh().catch(e=>notify(errorText(e)));show();
-  return()=>{disposed=true;clearInterval(timer);clearTimeout(deferred);clearTimeout(ocrSync);window.removeEventListener('offline-ocr-produced',ocrProduced);window.removeEventListener('hashchange',hash);window.removeEventListener('popstate',hash);window.removeEventListener('online',show);
-   window.removeEventListener('offline',show);window.removeEventListener('focus',show);window.removeEventListener('pageshow',show);document.removeEventListener('visibilitychange',show);
+  return()=>{disposed=true;catalogLoader.cancel();clearTimeout(networkTimer);
+   for(const name of networkEvents)window.removeEventListener(name,networkChanged);
+   clearInterval(timer);clearTimeout(deferred);clearTimeout(ocrSync);window.removeEventListener('offline-ocr-produced',ocrProduced);window.removeEventListener('hashchange',hash);window.removeEventListener('popstate',hash);
+   window.removeEventListener('focus',show);window.removeEventListener('pageshow',show);document.removeEventListener('visibilitychange',show);
    window.removeEventListener('reader-toast',updateToast);window.removeEventListener('reader-confirm',confirm);window.removeEventListener('offline-draft',draft);window.removeEventListener('offline-activity',statistics);window.removeEventListener('offline-ocr-work',ocrWork);clearTimeout(pendingSync.current);};
  },[]);
  useEffect(()=>{
@@ -259,13 +280,14 @@ function OfflineApp(){
  },[key,loaded,section,selectedShelf]);
  useEffect(()=>{
   if(key||section!=='shelves'||!config||!online||!offlineActive())return;
+  const epoch=routeEpoch.current;
   let live=true;
   void refreshNasShelves().then(snapshot=>{
-   if(live&&snapshot.origin===config){
+   if(live&&epoch===routeEpoch.current&&snapshot.origin===config){
     setData(current=>({...current,nasShelves:snapshot}));
     setNasReachable(true);
    }
-  }).catch(error=>{if(live&&reachableFailure(error))setNasReachable(false);});
+  }).catch(error=>{if(live&&epoch===routeEpoch.current&&modePreference()==='local'&&reachableFailure(error))setNasReachable(false);});
   return()=>{live=false;};
  },[key,section,selectedShelf,config,online]);
  useEffect(()=>{if(!toast)return;const timer=setTimeout(()=>setToast(''),3500);return()=>clearTimeout(timer);},[toast]);
@@ -362,7 +384,7 @@ function OfflineApp(){
    throw error;
   }
  });
- const scheduleSync=()=>{if(navigator.onLine){clearTimeout(pendingSync.current);pendingSync.current=setTimeout(()=>void sync(),350);}};
+ const scheduleSync=()=>{if(canTryNas()){clearTimeout(pendingSync.current);pendingSync.current=setTimeout(()=>void sync(),350);}};
  const chooseFiles=target=>{fileTarget.current=target;picker.current?.click();};
  const importFiles=(files,target)=>action('import',async()=>{
   const {importLocal}=await import('./local-import.mjs'),origin=await importOrigin().catch(()=>'');
