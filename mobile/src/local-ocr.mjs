@@ -1,7 +1,7 @@
 import {openPdf,inspectPdfPage} from './local-pdf.mjs';
 import {getContent,getOcrState,storePdfPageResults,mirroredPdfPage} from './offline-db.mjs';
 import {pendingPages,summarizeOcr} from './ocr-pages.mjs';
-import {pagePriority,hasReliableText} from './pdf-page-policy.mjs';
+import {pagePriority,hasReliableText,rasterKind} from './pdf-page-policy.mjs';
 
 const asset=path=>new URL('/ocr'+path,location.href).href;
 async function loadWorker(logger){
@@ -20,21 +20,15 @@ async function loadWorker(logger){
  }catch(error){abandoned=true;throw error;}
  finally{clearTimeout(timer);}
 }
-function uniformRaster(canvas){
+function inspectRaster(canvas){
  const sample=document.createElement('canvas');
  sample.width=96;sample.height=96;
  try{
   const ctx=sample.getContext('2d',{alpha:false,willReadFrequently:true});
   ctx.drawImage(canvas,0,0,96,96);
   const pixels=ctx.getImageData(0,0,96,96).data;
-  let low=255,high=0;
-  for(let n=0;n<pixels.length;n+=4){
-   const light=(pixels[n]*2+pixels[n+1]*5+pixels[n+2])/8;
-   low=Math.min(low,light);high=Math.max(high,light);
-   if(high-low>5)return false;
-  }
-  return true;
- }catch{return false;}
+  return rasterKind(pixels);
+ }catch{return 'scan';}
  finally{sample.width=sample.height=0;}
 }
 export async function recognizePdf(key,url,{start,end,onProgress=()=>{},onPage=()=>{},onReadable=()=>{},preferred=()=>null,beforePage,automatic=false,signal}){
@@ -45,7 +39,7 @@ export async function recognizePdf(key,url,{start,end,onProgress=()=>{},onPage=(
  if(end>initial.content.sections.length)throw new Error('结束页码超过了原文页数。');
  const pages=pendingPages(initial.content,automatic?initial.attempted:[],start,end);
  if(!automatic){
-  for(let page=start;page<=end;page++)if(initial.content.sections[page-1]?.pdfTextState==='ocr'&&!pages.includes(page))pages.push(page);
+  for(let page=start;page<=end;page++)if(['ocr','image'].includes(initial.content.sections[page-1]?.pdfTextState)&&!pages.includes(page))pages.push(page);
  }
  const summary=summarizeOcr(initial.content,initial.attempted);
  onPage({...summary});
@@ -61,7 +55,7 @@ export async function recognizePdf(key,url,{start,end,onProgress=()=>{},onPage=(
   if(!saved)throw new Error('此书的本机正文已移除。');
   last=saved.content;
   onPage(summarizeOcr(last,saved.attempted));
-  const ready=completed.filter(item=>item.text.trim()&&saved.changed.includes(item.page));
+  const ready=completed.filter(item=>saved.changed.includes(item.page));
   if(ready.some(item=>item.state==='ocr'&&last.sections[item.page-1]?.pdfTextState==='ocr'))
    window.dispatchEvent(new CustomEvent('offline-ocr-produced',{detail:key}));
   if(ready.length){announced=true;onReadable(ready.map(item=>item.page));}
@@ -100,7 +94,10 @@ export async function recognizePdf(key,url,{start,end,onProgress=()=>{},onPage=(
      await render(automatic?1750:2200);
      check();
      if(mirroredPdfPage(key,pageNumber))continue;
-     if(uniformRaster(canvas))result={state:'blank',text:''};
+     const raster=inspectRaster(canvas);
+     const previous=saved.text?.trim()||result.fallback?.trim()||'';
+     if(raster==='blank')result={state:'blank',text:''};
+     else if(automatic&&raster==='photo'&&!previous)result={state:'image',text:''};
      else{
       if(!worker){
        onProgress('正在加载本机识别模型…');
@@ -109,16 +106,20 @@ export async function recognizePdf(key,url,{start,end,onProgress=()=>{},onPage=(
        });
       }
       check();
-      let found=(await worker.recognize(canvas)).data.text.trim();
+      let recognition=(await worker.recognize(canvas)).data;
+      let found=recognition.text.trim();
       if(automatic&&!/[\p{L}\p{N}]/u.test(found)){
-       await render(2200);check();found=(await worker.recognize(canvas)).data.text.trim()||found;
+       await render(2200);check();recognition=(await worker.recognize(canvas)).data;found=recognition.text.trim()||found;
       }
-      const previous=saved.text?.trim()||result.fallback?.trim()||'';
-      result={state:found?'ocr':previous?'native':'empty',text:found||previous};
+      // A low-confidence photo should not produce a page of random
+      // characters or sync those characters as authoritative OCR text.
+      const photo=automatic&&recognition.confidence<42&&!/\p{L}/u.test(previous)&&
+       !/[\u3400-\u9fff]{8}|[a-z]{5}\s+[a-z]{4}/iu.test(found);
+      result=photo?{state:'image',text:''}:{state:found?'ocr':previous?'native':'empty',text:found||previous};
      }
     }else if(!result.text&&hasReliableText(saved.text??''))result={state:'native',text:saved.text};
     if(result.text.trim())written++;
-    batch.push({page:pageNumber,text:result.text,state:result.state});
+    batch.push({page:pageNumber,text:result.text,state:result.state,structure:result.structure});
     if(usedOcr||batch.length>=8||result.text.trim()&&(!announced||pageNumber===priority))await flush();
    }finally{page.cleanup();}
    if(automatic&&!batch.length)await new Promise(resolve=>setTimeout(resolve,0));

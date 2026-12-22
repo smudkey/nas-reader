@@ -1,4 +1,5 @@
 import math
+import re
 
 def validated_preferences(value,strict=True):
     """Reject new invalid values; ignore corrupt legacy settings on reads."""
@@ -11,11 +12,16 @@ def validated_preferences(value,strict=True):
         elif key=='theme':valid=item in ['light','warm','dark','system']
         elif key=='chapterInfo':valid=item in ['off','screens','time']
         elif key=='paperEffect':valid=item in ['flat','soft','book']
-        elif key=='fontWeight':valid=type(item) is int and item in (400,500,600)
+        elif key=='fontWeight':valid=type(item) is int and item in (300,400,500,600,700)
         elif key in ('letterSpacing','paragraphSpacing'):
             low,high=(0,.15) if key=='letterSpacing' else (.5,2)
             valid=type(item) in (float,int) and low<=item<=high
-        elif key=='font':valid=item in ['serif','sans']
+        elif key=='font':
+            # Map saved presets and incoming preferences from older clients.
+            if isinstance(item,str):
+                item={'kai':'serif','fang':'serif','round':'sans','book':'serif'}.get(item,item)
+            valid=isinstance(item,str) and (item in ('serif','sans','system','mono')
+                or re.fullmatch(r'local-[0-9a-f]{32}',item) is not None)
         elif key=='readingColumns':valid=item=='auto' or type(item) is int and item in [1,2]
         elif key=='epubColors':valid=item in ['publisher','reader']
         elif key=='epubTypography':valid=item in ['publisher','custom']

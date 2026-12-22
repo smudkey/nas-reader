@@ -3,6 +3,8 @@ import json
 import os
 import time
 from pathlib import Path
+from .release import DESKTOP
+from .background_io import between_files
 
 from .library import SUPPORTED, SourceChangedError, import_file, scan_signature
 from .storage import now, uid
@@ -72,6 +74,7 @@ def run_scan(store, roots, job, cancelled):
         from .worker import process_one
         last_report = 0.0
         for path, owner in paths.items():
+            between_files(cancelled)
             if cancelled():
                 return
             try:
@@ -87,7 +90,7 @@ def run_scan(store, roots, job, cancelled):
                     report.result['quick_skips'] += 1
                     outcome='unchanged'
                 else:
-                    _, outcome, vid=import_file(store,path,roots,parent_id=jid,report=True,expected_signature=before)
+                    _, outcome, vid=import_file(store,path,roots,parent_id=jid,report=True,expected_signature=before,force_hash=strategy=='full')
                     report.result['hashed'] += 1
                     if outcome!='failed' and before[1]>0:
                         store.run("""INSERT OR REPLACE INTO scan_file_state(version_id,path,signature)
@@ -164,7 +167,7 @@ def run_scan(store, roots, job, cancelled):
                         except (OSError, RuntimeError):
                             continue
         if not accessible:
-            raise ValueError('没有可访问的扫描目录，请检查 NAS 挂载与授权')
+            raise ValueError('没有可扫描的文件夹，请检查磁盘连接和本机读取权限。' if DESKTOP else '没有可访问的扫描目录，请检查 NAS 挂载与授权')
         if cancelled():
             return
         report.result['discovered'] = len(paths)
@@ -198,6 +201,7 @@ def run_cover_recovery(store, roots, job, cancelled):
             candidates.setdefault(row['book_id'], (row['title'], []))[1].append(row['id'])
     report.save(total=len(candidates))
     for index, (bid, (title, versions)) in enumerate(candidates.items(), 1):
+        between_files(cancelled)
         if cancelled():
             break
         outcome = 'failed'

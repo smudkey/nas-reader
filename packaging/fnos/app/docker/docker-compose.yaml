@@ -7,7 +7,7 @@ services:
     restart: unless-stopped
     user: "${TRIM_UID}:${TRIM_GID}"
     ports:
-      - "${wizard_port:-8765}:8765"
+      - "0.0.0.0:${wizard_port:-8765}:8765/tcp"
     environment:
       DATA_DIR: /data
       READER_FNOS_APP_ID: dk-nas-reader

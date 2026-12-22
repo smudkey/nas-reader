@@ -7,7 +7,7 @@ from typing import Literal
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from .catalog import ACTIVE, cards, normalize
+from .catalog import ACTIVE, cards, keyword_filter
 from .catalog_metadata import isbn_value
 from .storage import uid
 
@@ -41,6 +41,8 @@ def index_batch(store):
     if not store.search_index:
         return False
     with store.db() as db:
+        if not db.execute('SELECT 1 FROM pages WHERE rowid>(SELECT last FROM passage_cursor WHERE id=1) LIMIT 1').fetchone():
+            return False
         db.execute('BEGIN IMMEDIATE')
         last=db.execute('SELECT last FROM passage_cursor WHERE id=1').fetchone()[0]
         # A TXT section may be much larger than a scanned page. Limit both
@@ -161,8 +163,11 @@ class Rule(BaseModel):
     status:Literal['','to_read','reading','finished']=''
     format:Literal['','pdf','epub','txt','md']=''
     keyword:str=Field(default='',max_length=100)
+    topic:str=Field(default='',max_length=32)
+    tag:str=Field(default='',max_length=120)
     favorite:bool=False
     annotated:bool=False
+    pinned:bool=False
     sort:Literal['recent','progress','title']='recent'
 
 
@@ -178,6 +183,8 @@ class SmartRequest(BaseModel):
 def match_shelf(db,rule,page):
     clauses=[ACTIVE]
     args=[]
+    from .topics import filter_topics
+    filter_topics(db,clauses,args,rule.topic,rule.tag)
     if rule.status:
         clauses.append('books.status=?')
         args.append(rule.status)
@@ -188,20 +195,7 @@ def match_shelf(db,rule,page):
     if rule.favorite:clauses.append('books.favorite=1')
     if rule.annotated:clauses.append('EXISTS(SELECT 1 FROM notes WHERE book_id=books.id)')
     if rule.keyword:
-        db.create_function('norm',1,normalize)
-        cols=['title','author','publisher','series','isbn']
-        checks=['instr(norm(books.'+col+'),?)>0' for col in cols]
-        checks.append("EXISTS(SELECT 1 FROM json_each(CASE WHEN json_valid(tags) THEN tags ELSE '[]' END) WHERE instr(norm(CAST(value AS TEXT)),?)>0)")
-        args.extend([normalize(rule.keyword)]*len(checks))
-        from .catalog import file_match
-        clause,values=file_match(db,rule.keyword)
-        checks.append(clause)
-        args.extend(values)
-        isbn=isbn_value(rule.keyword)
-        if isbn:
-            checks.append('books.isbn=?')
-            args.append(isbn)
-        clauses.append('('+' OR '.join(checks)+')')
+        keyword_filter(db,clauses,args,rule.keyword,isbn_value(rule.keyword))
     order={'title':'title COLLATE NOCASE','recent':'created DESC',
            'progress':"""(SELECT max(updated) FROM versions v JOIN progress p
                       ON p.version_id=v.id WHERE v.book_id=books.id) DESC"""}[rule.sort]
@@ -253,6 +247,11 @@ def routes(store):
                 db.execute('DELETE FROM preferences WHERE key=?',(key,))
                 return {'ok':True}
             if not body.rule:raise HTTPException(422,'请设置筛选条件。')
+            if body.rule.pinned:
+                others=db.execute("""SELECT count(*) FROM preferences WHERE key GLOB 'smart_shelf:*'
+                    AND key<>? AND json_extract(CASE WHEN json_valid(value) THEN value END,'$.rule.pinned')=1""",(key,)).fetchone()[0]
+                if others>=3:
+                    raise HTTPException(409,'首页最多固定 3 个智能书单，请先取消其他固定。')
             value={'revision':uid(),'rule':body.rule.model_dump()}
             db.execute('INSERT OR REPLACE INTO preferences VALUES(?,?)',(key,json.dumps(value,ensure_ascii=False)))
             return {'id':sid,**value}

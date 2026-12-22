@@ -9,7 +9,7 @@ export async function downloadContent(request,source,version,cache){
  const {total}=first;
  if(!Number.isSafeInteger(total)||total<0||!Array.isArray(first.sections)||first.version?.id!==version.id)
   throw new Error('书籍内容未完整返回，请重试。');
- const signature=JSON.stringify([source.origin,source.library,version.id,first.version.hash,total,first.version.text_pages,first.layout_pending]);
+ const signature=JSON.stringify([5,source.origin,source.library,version.id,first.version.hash,total,first.version.text_pages,first.layout_pending]);
  const sections=[];
  for(let start=0;start<total;start+=size){
   const cached=start?await cache.read(start):null;

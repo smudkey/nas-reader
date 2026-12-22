@@ -10,7 +10,7 @@ const listWebVoices=()=>Promise.resolve(availableVoiceProfiles(webVoices().map(v
 
 export const speakWithWebVoice:SpeakReadingChunk=(text,rate,signal,language,render)=>new Promise((resolve,reject)=>{
  const synth=window.speechSynthesis;
- if(!synth||typeof window.SpeechSynthesisUtterance!=='function'){reject(new Error('当前浏览器没有提供朗读。可用系统浏览器或 NAS 书库客户端打开。'));return;}
+ if(!synth||typeof window.SpeechSynthesisUtterance!=='function'){reject(new Error(window.readerDesktop?'本机暂时无法朗读，请检查系统语音设置。':'当前浏览器没有提供朗读。可用系统浏览器或 NAS 书库客户端打开。'));return;}
  if(signal.aborted){reject(aborted());return;}
  const voices=webVoices();
  const preferred=chooseReadingVoice(availableVoiceProfiles(voices.map(item=>({id:item.voiceURI||item.name,name:item.name,lang:item.lang}))),language,render?.voiceId);

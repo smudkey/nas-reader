@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {adaptiveColumns,adaptivePaperWidth} from '../src/readerLayout.ts';
+import {adaptiveColumns,adaptivePaperWidth,readerPaper} from '../src/readerLayout.ts';
 import {epubStyleSheets} from '../src/epubAppearance.ts';
 
 test('auto uses the actual stage width and leaves room for larger text and margins',()=>{
@@ -36,4 +36,28 @@ test('EPUB preserves authored typography unless readers choose to override it',(
  const [,custom]=epubStyleSheets({theme:'dark',epubTypography:'custom',fontSize:32});
  assert.match(custom,/font-size:32px!important/);
  assert.match(custom,/#20242c/);
+});
+
+test('first reading window adapts to phone, tablet, book preferences and fixed EPUB',()=>{
+ const prefs={margin:28,fontSize:20};
+ assert.deepEqual(readerPaper(390,{...prefs,margin:22}),{columns:1,paperWidth:null,layoutFont:20});
+ assert.deepEqual(readerPaper(1280,prefs),{columns:2,paperWidth:1203,layoutFont:20});
+ assert.equal(readerPaper(1280,{...prefs,readingColumns:1}).paperWidth,800);
+ assert.equal(readerPaper(1280,{...prefs,fontSize:36}).columns,1);
+ assert.deepEqual(readerPaper(1280,{...prefs,fontSize:36},{layout:'fixed',publisher:true}),
+  {columns:1,paperWidth:null,layoutFont:20});
+});
+
+test('tablet rotation, manual spreads and widening the desktop respect the usable page',()=>{
+ const prefs={fontSize:20,margin:28};
+ assert.equal(readerPaper(1024,prefs,{height:1290}).columns,1);
+ assert.equal(readerPaper(1290,prefs,{height:1024}).columns,2);
+ assert.equal(readerPaper(1024,{...prefs,readingColumns:2},{height:1290}).columns,2);
+ for(const width of [1199,1200,1201,1440]){
+  assert.equal(readerPaper(width,{fontSize:24,margin:36},{height:800}).columns,2);
+ }
+ const wide=readerPaper(2560,prefs);
+ assert.equal(wide.columns,2);
+ assert.ok((wide.paperWidth!/2-2*prefs.margin)/prefs.fontSize<=38);
+ assert.ok(readerPaper(2560,{...prefs,textWidthMode:'fill'}).paperWidth!>wide.paperWidth!);
 });

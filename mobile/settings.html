@@ -4,7 +4,7 @@
  <meta charset="utf-8"/>
  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover"/>
  <meta name="theme-color" content="#f6f7fa"/>
- <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'"/>
+ <meta http-equiv="Content-Security-Policy" content="default-src 'self'; connect-src 'self' https://api.github.com/repos/smudkey/nas-reader/releases/latest; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'"/>
  <title>设置 · NAS 书库</title>
  <link rel="stylesheet" href="./src/style.css"/>
 </head>
@@ -13,27 +13,20 @@
  <main class="settings-shell">
   <header class="settings-heading" id="settings-heading"><h1 tabindex="-1">设置</h1><p>管理书库视图、导入和 NAS 连接。</p></header>
   <nav class="settings-category-list" aria-label="设置分类">
-   <a href="#appearance" data-settings-link="appearance"><span data-settings-mark="appearance"></span><span><strong>阅读与显示</strong><small>默认视图、书库模式、排版入口</small></span><i aria-hidden="true"></i></a>
+   <a href="#appearance" data-settings-link="appearance"><span data-settings-mark="appearance"></span><span><strong>阅读与显示</strong><small>书库模式、界面预览、阅读工具栏</small></span><i aria-hidden="true"></i></a>
    <a href="#catalog" data-settings-link="catalog"><span data-settings-mark="catalog"></span><span><strong>目录与导入</strong><small>手机文件、NAS 目录及任务</small></span><i aria-hidden="true"></i></a>
    <a href="#connection" data-settings-link="connection"><span data-settings-mark="connection"></span><span><strong>NAS 连接与同步</strong><small>连接地址、登录、离线同步规则</small></span><i aria-hidden="true"></i></a>
    <a href="#backup" data-settings-link="backup"><span data-settings-mark="backup"></span><span><strong>备份与恢复</strong><small>前往 NAS 管理 JSON 备份</small></span><i aria-hidden="true"></i></a>
-   <a href="#about" data-settings-link="about"><span data-settings-mark="about"></span><span><strong>账户与关于</strong><small>账户状态、版本、作者</small></span><i aria-hidden="true"></i></a>
+   <a href="#about" data-settings-link="about"><span data-settings-mark="about"></span><span><strong>账户与关于</strong><small id="about-summary">账户状态、版本、作者</small></span><i aria-hidden="true"></i></a>
   </nav>
   <a id="settings-back" class="settings-back" href="#settings" hidden><i aria-hidden="true"></i>设置</a>
 
   <section class="settings-detail" data-settings-panel="appearance" aria-labelledby="preferences-title" hidden>
-   <header class="settings-detail-heading"><span data-settings-mark="appearance"></span><div><h2 id="preferences-title" tabindex="-1">阅读与显示</h2><p>调整本机的书库视图和浏览模式。</p></div></header>
+   <header class="settings-detail-heading"><span data-settings-mark="appearance"></span><div><h2 id="preferences-title" tabindex="-1">阅读与显示</h2><p>设置书架样式、首页布局和图书来源。</p></div></header>
    <div class="settings-sheet">
-    <fieldset id="library-view" aria-describedby="view-hint">
-     <legend>书库显示</legend>
-     <div class="settings-view-choices">
-      <label class="settings-choice"><input name="library-view" type="radio" value="list" checked/><span>图书列表</span></label>
-      <label class="settings-choice"><input name="library-view" type="radio" value="grid"/><span>封面缩略图</span></label>
-     </div>
-     <p class="settings-help" id="view-hint">应用到书库中的「全部图书」。</p>
-    </fieldset>
+    <div id="interface-settings"></div>
     <fieldset id="reader-mode">
-     <legend>书库模式</legend>
+     <legend>图书来源</legend>
      <label class="settings-mode-row"><input name="mode" type="radio" value="local" checked aria-labelledby="local-mode-name" aria-describedby="local-mode-hint"/><span><strong id="local-mode-name">本地模式</strong><small id="local-mode-hint">只显示已导入和已下载的图书。</small></span></label>
      <label class="settings-mode-row"><input name="mode" type="radio" value="nas" aria-labelledby="nas-mode-name" aria-describedby="nas-mode-hint"/><span><strong id="nas-mode-name">NAS 模式</strong><small id="nas-mode-hint">同时浏览 NAS 书目，连不上时回到本地书库。</small></span></label>
     </fieldset>
@@ -94,7 +87,7 @@
    <header class="settings-detail-heading"><span data-settings-mark="backup"></span><div><h2 id="backup-title" tabindex="-1">备份与恢复</h2><p>在 NAS 网页设置里下载或恢复书库数据。</p></div></header>
    <div class="settings-sheet">
     <h3>NAS 书库备份</h3>
-    <p class="settings-help">完整 JSON 保存 NAS 上的书库资料和已同步记录，不包含原书、密码或尚未同步的手机数据。</p>
+    <p class="settings-help">可在 NAS 备份页面勾选导出或恢复的项目。备份在后台生成，不含原书、识别正文、排版缓存或未同步的手机数据。</p>
     <button id="nas-backup" class="primary settings-backup-action" type="button" disabled>在浏览器打开 NAS 备份</button>
     <p class="settings-feedback" id="nas-backup-status" role="status">请先配置 NAS 地址。</p>
     <p class="settings-help">系统浏览器可能需要重新登录。恢复前，请先确认手里的 JSON 文件与目标书库对应。</p>
@@ -109,6 +102,14 @@
     <a class="secondary settings-import-link" href="#connection">连接设置</a>
    </div>
    <dl class="settings-sheet settings-about"><div><dt>应用</dt><dd>NAS 书库</dd></div><div><dt>手机版本</dt><dd id="app-version">—</dd></div><div><dt>开发作者</dt><dd>Dong Kuifeng</dd></div></dl>
+   <div class="settings-sheet" id="app-update" hidden>
+    <div class="settings-task">
+     <div><h3>应用更新</h3><p class="settings-help">手动检查 GitHub 正式版</p></div>
+     <button class="secondary settings-import-link" id="check-release" type="button">检查更新</button>
+    </div>
+    <p id="release-result" role="status" class="settings-feedback"></p>
+    <button class="primary settings-backup-action" id="open-release" type="button" hidden>打开发行页</button>
+   </div>
   </section>
  </main>
  <div id="settings-navigation"></div>

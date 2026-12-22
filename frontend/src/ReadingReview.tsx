@@ -1,3 +1,4 @@
+import {desktop} from './desktop';
 import {useAccount} from './account';
 import {useEffect,useState} from 'react';
 import {ChartNoAxesCombined,ChevronLeft,ChevronRight,Download} from 'lucide-react';
@@ -31,7 +32,7 @@ function Report({fetchStats,rows}:Props){
  const [warning,setWarning]=useState('');
  const today=new Intl.DateTimeFormat('sv-SE',rows?{}:{timeZone:'Asia/Shanghai'}).format(new Date());
  const {current,previous}=periodDates(today,period,offset);
- const source=rows?'本机':'NAS';
+ const source=rows||desktop?'本机':'NAS';
  const mobile=!!rows||!!fetchStats;
  useEffect(()=>{
   let live=true;setError('');setData(undefined);setCopy(false);

@@ -43,9 +43,17 @@ if a[0]=='run':
  target=Path(mount.split(':')[0])/'bootstrap-password'
  assert a[a.index('--user')+1]=='1000:1000'
  target.write_bytes(sys.stdin.buffer.read());sys.exit(0)
+if a[0]=='port':
+ assert a==['port','dk-nas-reader-web','8765/tcp']
+ if not (s/'running').exists():sys.exit(1)
+ print(os.environ.get('FAKE_PUBLISHED','0.0.0.0:'+os.environ['wizard_port']))
+ sys.exit(0)
 if a[0]=='inspect':
  if not (s/'running').exists():sys.exit(1)
  fmt=a[a.index('--format')+1]
+ if 'PortBindings' in fmt:
+  print(os.environ.get('FAKE_BINDING','0.0.0.0:'+os.environ['wizard_port']))
+  sys.exit(0)
  print('healthy' if 'Health.Status' in fmt else a[-1].rsplit('-',1)[0] if 'Labels' in fmt else 'true')
  sys.exit(0)
 if a[0]=='logs':
@@ -120,6 +128,16 @@ class NativeInstallTests(unittest.TestCase):
         compose=(self.package/'app/docker/docker-compose.yaml').read_text()
         self.assertIn('container_name: dk-nas-reader-web',compose)
         self.assertIn('container_name: dk-nas-reader-worker',compose)
+
+    def test_same_version_replaces_implicit_host_binding_and_stops_if_still_dual_stack(self):
+        self.install();self.ok('main','start')
+        self.env['FAKE_BINDING']=':18765'
+        self.ok('main','start')
+        self.assertIn('--force-recreate',[c for c in self.calls() if 'up' in c][-1])
+        self.env['FAKE_PUBLISHED']='0.0.0.0:18765\n[::]:18765'
+        self.assertNotEqual(self.run_script('main','start').returncode,0)
+        self.assertFalse((self.state/'running').exists())
+        self.assertIn('IPv4',Path(self.env['TRIM_TEMP_LOGFILE']).read_text())
 
     def test_clean_install_loads_image_before_start_without_remote_pull(self):
         self.install();self.assertEqual((self.data/'bootstrap-password').read_text(),self.env['wizard_admin_password'])
@@ -235,6 +253,14 @@ class NativeInstallTests(unittest.TestCase):
         failed=self.run_script('main','start')
         self.assertNotEqual(failed.returncode,0)
         self.assertIn('书库服务启动失败',Path(self.env['TRIM_TEMP_LOGFILE']).read_text())
+
+    def test_reinstall_with_legacy_uploads_but_no_database(self):
+        uploads=self.data/'uploads'
+        uploads.mkdir(mode=0o500)
+        self.install()
+        self.ok('main','start')
+        self.assertEqual(uploads.stat().st_uid,1000)
+        self.assertEqual(uploads.stat().st_mode & 0o700,0o700)
 
     def test_retained_root_owned_database_can_restart_after_reinstall(self):
         database=self.data/'reader.sqlite3'

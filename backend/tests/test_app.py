@@ -327,6 +327,9 @@ def test_backup_restore_missing_ocr_cache_falls_back_and_can_recover(client,tmp_
         assert restored.post('/api/restore',json=backup).status_code==200
         response=restored.get(f'/api/versions/{vid}/file')
         assert response.status_code==200 and response.content==source.read_bytes()
+        # The cache-free backup first rebuilds page coordinates from the PDF.
+        assert process_one(restored.app.state.store,[root])
+        assert restored.app.state.store.one('SELECT n FROM pages WHERE version_id=?',(vid,))['n']==0
         jid=restored.post('/api/jobs',json={'type':'ocr','version_id':vid}).json()['id']
         calls=[]
         class FakeOCR:

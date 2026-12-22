@@ -65,8 +65,6 @@ public final class ReaderActivity extends AppCompatActivity {
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R)
             getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
-        WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView()).setAppearanceLightStatusBars(true);
-        WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView()).setAppearanceLightNavigationBars(true);
         web = new WebView(this);
         web.setBackgroundColor(0xfff8f6f0);
         FrameLayout root = new FrameLayout(this);
@@ -79,6 +77,7 @@ public final class ReaderActivity extends AppCompatActivity {
             return WindowInsetsCompat.CONSUMED;
         });
         setContentView(root);
+        ReadingSystemBars.initialize(getWindow());
         ViewCompat.requestApplyInsets(root);
         WebSettings settings = web.getSettings();
         settings.setJavaScriptEnabled(true); // The NAS reader HTML, isolated from the local Capacitor bridge.
@@ -92,6 +91,7 @@ public final class ReaderActivity extends AppCompatActivity {
         web.setWebViewClient(new WebViewClient() {
             @Override public void doUpdateVisitedHistory(WebView view, String url, boolean reload) {
                 if (!isReadingRoute(url)) {
+                    ReadingSystemBars.set(getWindow(), false);
                     view.setKeepScreenOn(false);
                     if (readingVoice != null) readingVoice.stop(null);
                     String page = Uri.parse(url).getFragment();

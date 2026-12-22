@@ -1,8 +1,9 @@
 export const facetLabels={author:'作者',publisher:'出版社',tag:'标签'} as const;
 export type FacetKind=keyof typeof facetLabels;
 export type Facet={kind:FacetKind;value:string};
-export type CatalogBook={title:string;versions?:{format:string;filename?:string}[];author?:string;publisher?:string;tags?:string[];isbn?:string;series?:string};
+export type CatalogBook={topic?:string;title:string;versions?:{format:string;filename?:string}[];author?:string;publisher?:string;tags?:string[];isbn?:string;series?:string};
 const normal=(value:string)=>value.normalize('NFKC').trim().toLocaleLowerCase();
+export const topicTag=(text:string)=>['agent','ai agent','ai智能体','ai 智能体'].includes(normal(text))?'智能体':text.trim();
 const locale=new Intl.Collator('zh-CN',{numeric:true});
 
 const authorBrackets=new Map(Object.entries({'(':')','（':'）','[':']','［':'］','{':'}','｛':'｝','【':'】','〔':'〕','〖':'〗','﹝':'﹞','〈':'〉'}));
@@ -68,7 +69,9 @@ export function facetValues(book:CatalogBook,kind:FacetKind){
  const raw=kind==='tag'?book.tags:kind==='author'?authorNames(book.author??''):(book.publisher??'').split(/[、;；]/u);
  const unique=new Map<string,string>();
  for(const value of Array.isArray(raw)?raw:[]){
-  if(typeof value==='string'&&value.trim()&&!unique.has(normal(value)))unique.set(normal(value),value.trim());
+  if(typeof value!=='string'||!value.trim())continue;
+  const label=kind==='tag'?topicTag(value):value.trim();
+  if(!unique.has(normal(label)))unique.set(normal(label),label);
  }
  return [...unique.values()];
 }
@@ -76,7 +79,7 @@ export function facetValues(book:CatalogBook,kind:FacetKind){
 export function matchesCatalog(book:CatalogBook,search:string,facet:Facet|null){
  if(facet){
   const values=facetValues(book,facet.kind).map(normal);
-  if(!values.includes(normal(facet.value))){
+  if(!values.includes(normal(facet.kind==='tag'?topicTag(facet.value):facet.value))){
    // Older deep links may point to a literal credit or a pair of authors.
    if(facet.kind!=='author')return false;
    const authors=authorNames(facet.value);
@@ -85,6 +88,7 @@ export function matchesCatalog(book:CatalogBook,search:string,facet:Facet|null){
  }
  const term=normal(search);
  if(!term)return true;
+ if(topicTag(term)==='智能体'&&facetValues(book,'tag').includes('智能体'))return true;
  const fmt=term.replace(/^\*?\./,'').toLowerCase();
  if(book.versions?.some(v=>{
   const code=v.format?.toLowerCase();
@@ -93,7 +97,7 @@ export function matchesCatalog(book:CatalogBook,search:string,facet:Facet|null){
  }))return true;
  const isbn=normalizeIsbn(term);
  if(isbn&&book.isbn===isbn)return true;
- return [book.title,book.author,book.publisher,book.series,book.isbn,...(Array.isArray(book.tags)?book.tags:[])]
+ return [book.title,book.author,book.publisher,book.series,book.isbn,book.topic,...facetValues(book,'tag'),...(Array.isArray(book.tags)?book.tags:[])]
   .some(value=>typeof value==='string'&&normal(value).includes(term));
 }
 

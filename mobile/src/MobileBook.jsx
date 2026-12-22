@@ -1,5 +1,10 @@
+import {Heart} from 'lucide-react';
+import {DetailButtons,ShareTitle} from '@reader/InterfaceActions.tsx';
+import {useInterface} from '@reader/interfaceState.tsx';
 import {useEffect,useRef,useState} from 'react';
 import {BookOpen,Check,Download,Image as ImageIcon,Pencil,Trash2} from 'lucide-react';
+import BookTopicPicker from '@reader/BookTopicPicker.tsx';
+import {useBoard} from '@reader/ReadingHome.tsx';
 import {Dialog} from '@reader/components.tsx';
 import {FacetLinks} from '@reader/CatalogFacetControl.tsx';
 import {normalizeIsbn} from '@reader/catalogFacets.ts';
@@ -10,11 +15,11 @@ import {canEraseRecords,canReleaseFile,visibleNotes} from './offline-state.mjs';
 import {summarizeOcr} from './ocr-pages.mjs';
 import {reflowProgress} from './background-reflow.mjs';
 
-export function readingLabel(book,state){
+export function readingLabel(book,state,initial='打开本书'){
  const status=state?.status??book.status;
  if(status==='finished')return '重新阅读';
  return state?.openedAt||status==='reading'||book.progress?
-  '继续阅读':'打开本书';
+  '继续阅读':initial;
 }
 
 export function BookTitle({book,subtitle,onDetail,onHold,copy,source,showCover=true}){
@@ -40,6 +45,7 @@ export function BookTitle({book,subtitle,onDetail,onHold,copy,source,showCover=t
 function BookInfoEditor({editor,saving,setSaving,onSaved,onCancel}){
  const [error,setError]=useState('');
  const {book,scope,save}=editor;
+ const {topics}=useBoard();
  return <form className="offline-book-editor" onSubmit={async event=>{
   event.preventDefault();
   if(saving)return;
@@ -66,6 +72,8 @@ function BookInfoEditor({editor,saving,setSaving,onSaved,onCancel}){
    <label>ISBN<input name="isbn" defaultValue={book.isbn??''} maxLength={30}/></label>
    <label>系列<input name="series" defaultValue={book.series??''} maxLength={240}/></label>
   </div>
+  {topics.length>0&&<label>主分类<select name="topic" defaultValue={book.topic||''}><option value="">待分类</option>
+    {topics.map(t=><option key={t.name}>{t.name}</option>)}</select></label>}
   <label>标签（逗号分隔）<input name="tags" defaultValue={(book.tags??[]).join('，')} maxLength={2000}/></label>
   <label>简介<textarea name="description" rows={4} maxLength={4000} defaultValue={book.description??''} className="metadata-textarea"/></label>
   {error&&<p className="error" role="alert">{error}</p>}
@@ -92,16 +100,18 @@ function BookOcrStatus({entry,active}){
   window.addEventListener('offline-ocr-progress',update);hydrate();
   return()=>{live=false;window.removeEventListener('offline-ocr-progress',update);};
  },[key]);
- if(!progress?.total)return null;
+ if(!progress?.total)return <BookTextProgress entry={entry} waiting/>;
  const done=progress.processed>=progress.total;
- return <section className="offline-book-ocr" aria-label="文字识别进展">
+ return <><section className="offline-book-ocr" aria-label="文字识别进展">
   <div><strong>文字识别</strong><span>{done?'已处理完成':active||phase==='working'?'后台识别中':phase==='error'?'暂未完成':'等待后台识别'}</span></div>
   <progress max={progress.total} value={progress.processed} aria-label="已处理页数"/>
   <small>已处理 {progress.processed} / {progress.total} 页 · {progress.text} 页有文字</small>
- </section>;
+ </section>
+ <BookTextProgress entry={entry} waiting={!done} available={progress.text}/>
+ </>;
 }
 
-function BookTextProgress({entry}){
+function BookTextProgress({entry,waiting=false,available=0}){
  const [progress,setProgress]=useState(null);
  useEffect(()=>{
   let live=true,seen=false;
@@ -110,6 +120,9 @@ function BookTextProgress({entry}){
   void reflowProgress(entry.key).then(value=>{if(live&&!seen)setProgress(value);}).catch(()=>{});
   return()=>{live=false;window.removeEventListener('offline-reflow',update);};
  },[entry.key]);
+ if(waiting)return <section className="offline-book-ocr" aria-label="文字重排进度">
+  <div><strong>文字重排</strong><span role="status">{available?'部分可读 · 等待剩余页面':'等待文字识别'}</span></div>
+ </section>;
  if(!progress)return null;
  const {phase,percent}=progress;
  const status=({ready:'已完成',working:`重排中 · ${percent}%`,queued:`等待后台重排 · ${percent}%`,
@@ -141,7 +154,8 @@ function DetailTitle({title}){
  </div>;
 }
 
-export function BookDetails({book,version,copy,source,ocrActive,editScope,onSave,onRead,onClose,onFacet,onDownload,downloading}){
+export function BookDetails({book,version,copy,source,ocrActive,editScope,onSave,onRead,onClose,onFacet,onDownload,downloading,onFavorite,recoveryAction}){
+ const {ui}=useInterface();
  const [editor,setEditor]=useState(null),[saving,setSaving]=useState(false);
  const [coverEditor,setCoverEditor]=useState(false);
  const reading=readingSummary(book,copy?.state);
@@ -159,31 +173,42 @@ export function BookDetails({book,version,copy,source,ocrActive,editScope,onSave
   {!onRead&&<p className="missing-source">{version?.available?'连接 NAS 后可阅读或下载此书。':'未找到原件，请在 NAS 端检查文档目录并重新扫描。'}</p>}
   <div className="offline-detail-actions">
    {onRead&&<button className="primary" onClick={onRead}><BookOpen size={17} aria-hidden="true"/>{readingLabel(book,copy?.state)}</button>}
-   {source&&<button className="offline-shelf-download" aria-label={copy?'已下载到本地':downloading?'正在下载':'下载到本地'}
+   <DetailButtons actions={{
+    favorite:<button aria-pressed={!!book.favorite} disabled={!onFavorite} onClick={onFavorite}>
+     <Heart size={16} fill={book.favorite?'currentColor':'none'}/>{book.favorite?'已收藏':'收藏图书'}</button>,
+    download:source&&<button className="offline-shelf-download" aria-label={copy?'已下载到本地':downloading?'正在下载':'下载到本地'}
      title={copy?'已下载到本地':downloading?'正在下载':'下载到本地'} type="button" disabled={!!copy||!onDownload||downloading} onClick={onDownload}>
-    {copy?<Check size={18} aria-hidden="true"/>:<Download size={18} aria-hidden="true"/>}</button>}
+    {copy?<Check size={18} aria-hidden="true"/>:<Download size={18} aria-hidden="true"/>}</button>,
+    edit:editScope&&<button onClick={()=>setEditor({scope:editScope,book:editScope==='local'?copy.book:book,save:onSave})}>
+    <Pencil size={16} aria-hidden="true"/>编辑信息</button>,share:<ShareTitle title={book.title} author={book.author}/>}}/>
   </div>
+  {recoveryAction}
   {copy?.version.format==='pdf'&&<BookOcrStatus key={copy.key} entry={copy} active={ocrActive}/>}
-  {copy&&<BookTextProgress key={'layout:'+copy.key} entry={copy}/>}
+  {copy&&copy.version.format!=='pdf'&&<BookTextProgress key={'layout:'+copy.key} entry={copy}/>}
   <div className="offline-detail-actions detail-maintenance">
    {editScope&&<button onClick={()=>setCoverEditor(true)}><ImageIcon size={16} aria-hidden="true"/>更换封面</button>}
-   {editScope&&<button onClick={()=>setEditor({scope:editScope,book:editScope==='local'?copy.book:book,save:onSave})}>
+   {ui.mode==='classic'&&editScope&&<button onClick={()=>setEditor({scope:editScope,book:editScope==='local'?copy.book:book,save:onSave})}>
     <Pencil size={16} aria-hidden="true"/>编辑信息</button>}
   </div>
+  {editScope?<BookTopicPicker current={editScope==='local'?copy.book.topic:book.topic} local={editScope==='local'} disabled={saving}
+    onAssign={async topic=>{setSaving(true);try{await onSave({topic});}finally{setSaving(false);}}}/>
+   :<p>主题分类：{book.topic||'待分类'}</p>}
   <dl className="offline-info-fields">{facts.map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+
   {!!book.tags?.length&&<p className="metadata-tags"><FacetLinks book={book} kind="tag" onPick={onFacet}/></p>}
   {!!book.description&&<section aria-label="简介"><h3>简介</h3><p className="metadata-description">{book.description}</p></section>}
   </>}
  </Dialog>;
 }
 
-export function BookActions({entry,onClose,onRemove}){
+export function BookActions({entry,onClose,onRemove,recoveryAction}){
  const {state}=entry,erase=canEraseRecords(state),release=canReleaseFile(entry,state);
  const notes=visibleNotes(state);
  const bytes=entry.file?.bytes??entry.bytes;
  const [exporting,setExporting]=useState(false);
  return <Dialog title="本机图书操作" className="offline-info-dialog" onClose={onClose}>
   <p>《{entry.book.title}》 · {notes.length} 条笔记与书签</p>
+  {recoveryAction}
   {!entry.released&&<button disabled={!release} onClick={()=>onRemove(false)}>
    释放离线文件{bytes?'（原件 '+(bytes/1048576).toFixed(1)+' MB）':''}
   </button>}

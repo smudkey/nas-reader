@@ -1,3 +1,5 @@
+import {Pin} from 'lucide-react';
+import {useInterface} from '@reader/interfaceState.tsx';
 import {useMemo,useState} from 'react';
 import {useMenuDismiss} from '@reader/useMenuDismiss.ts';
 import {BarChart3,BookMarked,BookOpen,ChevronDown,ChevronRight,ChevronUp,Download,Ellipsis,Minus,Plus,Search} from 'lucide-react';
@@ -24,6 +26,7 @@ export const shelfLinkId=id=>'offline-shelf-link-'+id;
 
 export function ShelfList({snapshot,busy,connected,online,onOpen,onCreate}){
  const [query,setQuery]=useState('');
+ const {ui,save}=useInterface();
  if(!snapshot?.shelves.length)return <div className="offline-empty"><BookMarked size={27} aria-hidden="true"/><h2>{snapshot?'还没有书单':'尚未同步 NAS 书单'}</h2>
   <p>{snapshot?(online?'新建一份书单，把想一起读的书放进去。':'连接 NAS 后即可新建书单。'):connected?'连接 NAS 后，点右上角同步即可查看。':'在设置中连接 NAS 后，书单会自动同步到手机。'}</p>
   {!connected?<a href="/settings.html">前往设置</a>:online&&<button className="offline-primary" disabled={!!busy} onClick={onCreate}><Plus size={16} aria-hidden="true"/>新建书单</button>}</div>;
@@ -35,7 +38,8 @@ export function ShelfList({snapshot,busy,connected,online,onOpen,onCreate}){
   return <><small>{shelf.books.length} 本 · 在读 {reading.length} · 已读 {rows.filter(b=>b.status==='finished').length}</small>
    {recent&&<small className="book-title-preview">接着读《{recent.title}》</small>}</>;
  };
- const visible=snapshot.shelves.filter(shelf=>shelf.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+ const visible=snapshot.shelves.filter(shelf=>shelf.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()))
+  .sort((a,b)=>Number(ui.pinned.includes(b.id))-Number(ui.pinned.includes(a.id)));
  return <section className="offline-shelf-index" aria-label="自建书单">
   <div className="offline-shelf-index-tools">
    <span>{snapshot.shelves.length} 份 NAS 书单{!online?' · 上次同步':''}</span>
@@ -52,6 +56,8 @@ export function ShelfList({snapshot,busy,connected,online,onOpen,onCreate}){
     <span className="offline-shelf-index-copy"><strong>{shelf.title}</strong>{description(shelf)}</span>
     <ChevronRight className="offline-shelf-chevron" size={18} aria-hidden="true"/>
    </a>
+   {ui.mode==='advanced'&&<button className="ui-shelf-pin" aria-label={(ui.pinned.includes(shelf.id)?'取消置顶':'置顶')+shelf.title}
+    aria-pressed={ui.pinned.includes(shelf.id)} onClick={()=>save({pinned:ui.pinned.includes(shelf.id)?ui.pinned.filter(id=>id!==shelf.id):[shelf.id,...ui.pinned].slice(0,12)})}><Pin size={16}/></button>}
   </li>)}</ul>
  </section>;
 }

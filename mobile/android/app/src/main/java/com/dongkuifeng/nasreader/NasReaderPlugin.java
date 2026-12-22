@@ -243,6 +243,18 @@ public final class NasReaderPlugin extends Plugin {
         openReader(call, call.getString("origin"), "/#/settings/tasks");
     }
 
+    @PluginMethod public void openReleasePage(PluginCall call) {
+        getActivity().runOnUiThread(() -> {
+            try {
+                getActivity().startActivity(new Intent(Intent.ACTION_VIEW,
+                        Uri.parse("https://github.com/smudkey/nas-reader/releases/latest")));
+                call.resolve();
+            } catch (ActivityNotFoundException | SecurityException error) {
+                call.reject("无法打开发行页。");
+            }
+        });
+    }
+
     @PluginMethod public void openBackupPage(PluginCall call) {
         final NasProfiles p=profiles();
         final URI origin=p.active();

@@ -18,7 +18,7 @@
 .reader-desk .pdf-column-choice{width:auto;max-width:128px;font-size:13px;padding:4px 6px;min-height:40px}
 .reader-desk.reader-refined .reader-footer{
  display:grid;align-items:center;grid-template-columns:minmax(0,1fr) auto;gap:8px 20px;
- min-height:50px;padding:4px 22px;border-block-start:1px solid var(--reader-line)
+ border-block-start:1px solid var(--reader-line)
 }
 .reader-desk .reader-footer .reader-footer-row{display:flex;align-items:center;gap:20px;margin:0}
 .reader-desk .reader-footer .reader-tap-hint{display:none}
@@ -58,7 +58,7 @@
  .reader-desk .reader-view-actions{padding:0;border:0}
  .reader-desk .reader-identity .reader-title{font-size:14px}
  .reader-desk .reader-identity>span{font-size:11px}
- .reader-desk.reader-refined .reader-footer{min-height:56px;gap:6px;padding:5px 8px calc(5px + env(safe-area-inset-bottom,0px))}
+ .reader-desk.reader-refined .reader-footer{gap:6px;padding-inline:8px}
  .reader-desk .reader-footer .reader-progress-row{gap:4px;grid-template-columns:minmax(0,1fr) 34px}
  .reader-desk .reader-footer .reader-progress-row input{width:100%;min-width:0}
  .reader-desk .reader-footer .reader-footer-row{gap:0}
@@ -71,7 +71,15 @@
 }
 @media(max-width:760px),(max-height:480px){
  /* Cap unusually large source gaps before applying the reader's paragraph preference. */
- .reader-refined .text-page-content{--source-gap-limit:1.25em}
+ .reader-refined .text-page-content{
+  --source-gap-limit:1.25em;
+  -webkit-text-size-adjust:100%;text-size-adjust:100%
+ }
+ /* The two-em print indent can consume most of a large-type phone line.
+    Keep the available measure in sync in the offscreen and visible leaves. */
+ .reader-refined .text-page-content .text-source-paragraph{
+  --source-indent-limit:clamp(1em,calc(100% - 13em),2em)
+ }
 }
 @media(max-height:480px){
  .reader-desk.reader-refined .settings-panel{max-height:100%;border-radius:0}
@@ -80,6 +88,8 @@
 
 .reader-refined .text-page-content .md-table{border-collapse:collapse;width:100%;table-layout:fixed;line-height:1.55;margin:.55em 0 1em;font-size:.9em;color:inherit}
 .md-table tr{break-inside:avoid}
+.reader-refined .text-page-content .md-table.md-compact{break-inside:avoid-column}
+.reader-refined .text-page-content .md-table thead{break-after:avoid-column}
 .md-table :is(th,td){white-space:normal;overflow-wrap:anywhere;padding:.32em .5em;border:1px solid var(--reader-line);vertical-align:top}
 .md-table th{background:var(--reader-selected);font-weight:650}
 .text-page-content :is(a[data-book-link],.md-image){color:var(--reader-accent);text-underline-offset:.18em}
@@ -94,10 +104,79 @@
 .reader-refined .reading-text button.inline-figure{
  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;position:relative;
  width:100%;height:min(24vh,10em);padding:6px;margin:0 0 .5em;background:var(--reader-canvas);
- color:var(--reader-muted);border:1px solid var(--reader-line);border-radius:5px;cursor:zoom-in;font-size:inherit
+ color:var(--reader-muted);border:1px solid var(--reader-line);border-radius:5px;cursor:default;font-size:inherit
 }
+.reader-refined .reading-text.text-page-content :is(.picture-page:not([data-book-row=entryPhoto]),.captioned-plate)+*{break-before:column!important}
+.reader-refined .text-page-content .captioned-plate{
+ display:grid;grid-template-rows:auto minmax(0,1fr);height:100%;break-inside:avoid-column;
+ grid-template-columns:minmax(0,1fr);row-gap:min(.4em,12px);container-type:size
+}
+.reader-refined .text-page-content .captioned-plate>*{margin:0!important;min-height:0;text-indent:0!important}
+.reader-refined .reading-text.text-page-content .captioned-plate>:first-child{
+ font-size:1em!important;line-height:1.45;text-align:start!important;text-wrap:balance
+}
+.reader-refined .reading-text.text-page-content .captioned-plate[data-lead=title]>:first-child{
+ text-align:center!important;font-weight:650
+}
+/* Reserve space for the actual picture even with large reader fonts.
+   The size container is one printed column, excluding the page margins. */
+@supports (font-size:1cqh){
+ .reader-refined .reading-text.text-page-content .captioned-plate>:first-child{
+  font-size:min(1em,max(16px,min(10cqw,12cqh)))!important
+ }
+ .reader-refined .reading-text.text-page-content .captioned-plate.long-lead>:first-child{
+  font-size:min(1em,max(16px,min(6.5cqw,8cqh)))!important
+ }
+}
+.reader-refined .reading-text .captioned-plate :is(.plate-anchor,button.inline-figure){height:100%}
+.reader-refined .reading-text .picture-page .plate-anchor{display:block;position:relative}
+.reader-refined .picture-page .figure-retry{display:none}
+.reader-refined .picture-page .inline-figure[data-failed]{visibility:hidden}
+.reader-refined .picture-page .inline-figure[data-failed]+.figure-retry{
+ display:block;position:absolute;inset:50% auto auto 50%;transform:translate(-50%,-50%);
+ width:max-content;max-width:90%;min-height:44px;padding:.65em 1em;
+ color:var(--reader-accent);background:var(--paper);border:1px solid currentColor;
+ border-radius:8px;font:500 15px/1.5 var(--ui-font,sans-serif);cursor:pointer
+}
+.reader-refined .picture-page .figure-retry::before{content:attr(aria-label)}
+.reader-refined .picture-page .inline-figure:has(canvas:not([data-painted]))::after{
+ position:absolute;inset-block-start:50%;font-size:14px
+}
+.reader-refined .reading-text .picture-page button.inline-figure{margin:0;padding:2px;border:0;background:transparent}
+.reader-refined .reading-text .picture-page canvas{width:100%;height:100%;object-fit:contain}
+.inline-figure canvas[data-painted]{cursor:zoom-in}
 .inline-figure canvas{min-height:0;max-width:100%;max-height:calc(100% - 20px);object-fit:contain}
 .inline-figure::after{content:attr(data-caption);font-size:12px;line-height:16px}
+.reader-refined .text-page-content .epub-picture-group,
+.reader-refined .text-page-content .epub-picture{break-inside:avoid-column}
+.reader-refined .text-page-content .epub-picture{
+ height:min(var(--illustration-height),calc(var(--leaf-width,100vw) * .44));
+ display:flex;align-items:center;justify-content:center;margin:.35em 0;text-indent:0
+}
+.reader-refined .text-page-content .epub-picture-group>.epub-picture:first-child{
+ height:min(var(--illustration-height),calc(var(--leaf-width,100vw) * .34))
+}
+.reader-refined .text-page-content .epub-picture-group>.epub-picture:last-child{align-items:flex-start}
+.reader-refined .epub-picture button{
+ display:block;padding:0;border:0;max-width:100%;max-height:100%;min-height:0;
+ background:transparent;color:var(--reader-muted);cursor:zoom-in;border-radius:0
+}
+.reader-refined .epub-picture button:empty::after{content:attr(aria-label);font-size:14px}
+.reader-refined .epub-picture button:empty{cursor:pointer;min-height:44px}
+.reader-refined .epub-picture img{display:block;width:100%;height:auto;max-width:100%}
+.reader-refined .epub-picture-group>[data-prose=caption]{
+ font-size:.86em!important;line-height:1.45;margin-top:.25em!important;text-align:center!important
+}
+.reader-refined .epub-image-view{
+ overflow:auto;overscroll-behavior:contain;touch-action:pan-x pan-y pinch-zoom;
+ --preview-height:calc(90vh - 124px);max-height:var(--preview-height);text-align:center;line-height:0
+}
+@supports (height:1dvh){.reader-refined .epub-image-view{--preview-height:calc(90dvh - 124px)}}
+.reader-refined .epub-image-view img{
+ --fit-width:min(100%,var(--preview-height) * var(--image-ratio,1));
+ max-width:none;height:auto;cursor:zoom-in
+}
+.reader-refined .epub-image-view img.zoomed{cursor:zoom-out}
 
 
 .reader-table-dialog{width:min(940px,94vw);max-height:90dvh;color:var(--reader-ink);background:var(--reader-ui)}
@@ -161,9 +240,19 @@
 }
 
 .reader-desk .table-info{font-size:13px;margin:0 0 10px;color:var(--reader-muted)}
-.reader-refined .reading-text .md-note-ref{display:inline-block;font:600 .74em/1.3 var(--ui-font);vertical-align:super;text-decoration:none;background:var(--reader-selected);padding-inline:.32em;border-radius:4px}
-.reader-refined .reading-text .md-footnote{padding-block:.5em;border-top:1px solid var(--reader-line)}
-.reader-refined .reading-text .md-footnote strong:first-of-type{color:var(--reader-accent)}
+.reader-refined .reading-text .note-call{display:inline-block;max-inline-size:100%;vertical-align:baseline;text-indent:0}
+.reader-refined .reading-text .md-note-ref{display:inline-block;max-inline-size:100%;overflow-wrap:anywhere;white-space:normal;font:600 .74em/1.3 var(--ui-font);vertical-align:super;text-decoration:none;background:var(--reader-selected);padding-inline:.32em;border-radius:4px}
+.reader-refined .reading-text.text-page-content .md-footnote{
+ line-height:1.55;border-top:1px solid var(--reader-line);padding-block-start:.65em;padding-inline-start:1.65em;
+ color:var(--reader-muted,currentColor);white-space:normal;orphans:2;widows:2;break-inside:avoid-column
+}
+.reader-refined .reading-text .md-footnote:not([data-text-continued]){text-indent:-1.65em!important}
+.reader-refined .reading-text .md-footnote+.md-footnote,
+.reader-refined .reading-text .md-footnote[data-text-continued]{border-top:0;padding-block-start:0}
+.reader-refined .reading-text .md-footnote:not([data-text-continued])>.text-source-fragment:first-child>strong:first-of-type{
+ display:inline-block;text-indent:0;min-inline-size:1.65em;padding-inline-end:.38em;box-sizing:border-box;
+ color:var(--reader-accent);font-variant-numeric:tabular-nums
+}
 /* Extra-wide sheets and short landscape windows show a record key and an
    explicit full-sheet action. Keep source text in the DOM for annotations. */
 .reader-refined .text-page-content .md-extra-wide thead,
@@ -178,7 +267,7 @@
 .reader-refined .reading-text .sheet-open::after{content:'展开'}
 .reader-refined .reading-text .sheet-open:focus-visible{outline:2px solid currentColor;outline-offset:-2px}
 .reader-refined .reading-text .md-extra-wide .sheet-open::after{content:'查看全表'}
-.reader-refined .reading-text .md-table:not(.md-wide) tbody tr:not(:first-child) .sheet-open{display:none}
+
 @media(max-width:760px){
  .reader-refined .reading-text .md-wide .sheet-open{min-width:72px;min-height:32px}
  .reader-refined .reading-text .md-wide .sheet-open::after{content:'查看全表'}
@@ -230,11 +319,83 @@
  .reader-desk.reader-refined .settings-panel[data-tab]{max-height:var(--panel-room,100%);border-radius:0}
 }
 .reader-refined .reading-text.text-page-content .chapter-start:not(:first-child){break-before:var(--chapter-break,auto)}
-.reader-refined .reading-text.text-page-content .front-title:has(+.text-reflow-heading){font-size:.86em!important;font-weight:500;letter-spacing:.09em;margin:0 0 .6em!important;opacity:.76}
+.reader-refined .reading-text.text-page-content .front-title.before-chapter{font-size:.86em!important;font-weight:500;letter-spacing:.09em;margin:0 0 .6em!important;opacity:.76}
 .reader-refined .reading-text.text-page-content .front-title+.text-reflow-heading{margin-top:.35em!important}
-.reader-refined .reading-text.text-page-content .text-reflow-heading{break-after:avoid-column;text-wrap:balance;word-break:normal}
+.reader-refined .reading-text.text-page-content .text-reflow-heading{
+ break-after:avoid-column;break-inside:avoid-column;text-wrap:balance;word-break:normal;line-height:1.45
+}
+.reader-refined .reading-text.text-page-content .chapter-heading{line-height:1.48;letter-spacing:.045em;font-weight:700}
+.reader-refined .reading-text.text-page-content .section-heading-text{
+ letter-spacing:.055em;font-weight:650;line-height:1.55
+}
+.reader-refined .text-reflow-heading .heading-clause{
+ display:inline-block;max-inline-size:100%;text-indent:0;text-wrap:balance;overflow-wrap:anywhere;vertical-align:top
+}
+.reader-refined .reading-text .chapter-number{
+ font-size:.65em;font-weight:550;letter-spacing:.14em;line-height:1.85;
+ color:var(--reader-muted,currentColor);font-variant-numeric:tabular-nums
+}
+.reader-refined .reading-text .chapter-number:lang(en){
+ letter-spacing:.045em;font-variant-numeric:lining-nums;word-break:normal;hyphens:manual;text-wrap:balance
+}
+.reader-refined .reading-text.text-page-content .text-reflow-heading+.text-source-paragraph{break-before:avoid-column}
+.reader-refined .reading-text.text-page-content .text-source-paragraph[data-text-continued]{text-indent:0}
+.reader-refined .reading-text.text-page-content :is(h3,h4,h5,h6).text-reflow-heading{font-weight:650;line-height:1.55}
+
+.reader-refined .text-page-content .text-reflow-list{font-variant-numeric:tabular-nums;orphans:2;widows:2}
+.reader-refined .text-page-content .text-reflow-quote{
+ padding:.55em .85em;orphans:2;widows:2;
+ background:color-mix(in srgb,var(--reader-accent) 6%,var(--paper));border-inline-start-width:2px
+}
+.reader-refined .text-page-content .md-table:not(.md-wide) :is(td,th){font-variant-numeric:tabular-nums}
+.reader-refined .text-page-content .md-table+.text-source-paragraph:not([data-prose=note]){padding-top:.6em}
+.reader-refined .text-page-visible>:last-child{margin-block-end:0!important}
+.reader-refined .text-page-content .text-source-paragraph{text-justify:inter-character;text-align-last:auto}
+.reader-refined .reading-text .text-unit{white-space:nowrap;word-break:normal;overflow-wrap:normal}
+.reader-refined .reading-text .text-reflow-list{line-break:strict;word-break:normal}
+.reader-refined .reading-text .text-reflow-quote{line-break:strict;overflow-wrap:anywhere}
+.reader-refined .reading-text .with-figure{line-height:1.55}
+.reader-refined .reading-text .long-unit{display:inline-block;text-indent:0;max-inline-size:100%;white-space:normal;overflow-wrap:anywhere}
+
 .reader-refined .reading-text.text-page-content .text-source-paragraph{orphans:2;widows:2;text-wrap:pretty;line-break:strict}
-.reader-refined .reading-text.text-page-content .text-reflow-code{white-space:pre-wrap;tab-size:4;line-height:1.6;overflow-wrap:anywhere;padding:.45em .7em;border-radius:6px;font-family:ui-monospace,Consolas,monospace}
+/* An overflow container is monolithic in paged columns. Let the code
+   fragment, and reserve the top/bottom padding only at the actual edges. */
+.reader-refined .reading-text.text-page-content .text-reflow-code{
+ white-space:pre-wrap;tab-size:4;line-height:1.55;overflow-wrap:anywhere;
+ text-align:start;letter-spacing:normal;text-autospace:no-autospace;line-break:auto;
+ padding:.65em min(.8em,5%);border-radius:5px;border-inline-start:2px solid var(--reader-line);
+ font-family:ui-monospace,monospace;orphans:2;widows:2;max-inline-size:100%;box-sizing:border-box
+}
+.reader-refined .text-page-content .text-reflow-code .text-source-fragment{
+ display:block;white-space:pre-wrap;min-inline-size:0;
+ padding-inline-start:1.5ch;text-indent:-1.5ch
+}
+.reader-refined .text-page-content .text-reflow-code .text-source-fragment[data-text-start]{text-indent:0}
+.reader-refined .text-page-content .text-reflow-code .code-short-line{
+ break-inside:avoid-column;text-wrap:pretty
+}
+.reader-refined .text-page-content .text-reflow-code[data-language]::before{
+ content:attr(data-language);display:block;text-transform:uppercase;letter-spacing:.08em;
+ font:600 .76em/1.5 var(--ui-font,sans-serif);color:var(--reader-muted,currentColor);
+ margin-block-end:.6em;break-after:avoid-column
+}
+.reader-refined .text-page-content .text-reflow-code[data-text-continued]{
+ padding-block-start:0;border-start-start-radius:0;border-start-end-radius:0
+}
+.reader-refined .text-page-content .text-reflow-code[data-code-more]{
+ padding-block-end:0;border-end-start-radius:0;border-end-end-radius:0
+}
+.reader-refined .text-page-content .text-reflow-code+.text-source-paragraph{padding-top:.48em}
+.reader-refined .text-page-content code{
+ font-family:ui-monospace,monospace;white-space:pre-wrap;text-align:start;text-indent:0;
+ letter-spacing:normal;overflow-wrap:anywhere;line-break:auto;text-autospace:no-autospace
+}
+.reader-refined .text-page-content code:not(.code-long-token){
+ display:inline-block;max-inline-size:100%;box-sizing:border-box;line-height:1.32
+}
+.reader-refined .text-page-content code.code-long-token{
+ padding-inline:0;word-break:break-all
+}
 .reader-refined .reading-text.text-page-content .with-figure{break-inside:avoid-column}
 .reader-refined .reading-text.text-page-content .inline-figure{break-after:avoid-column}
 .paper-folio{position:absolute;inset:0;pointer-events:none;font:12px/1.4 var(--ui-font);font-variant-numeric:tabular-nums;color:var(--paper-ink);opacity:.65}
@@ -247,7 +408,7 @@
 @media(max-height:540px){.paper-folio{display:none}}
 
 .text-page-window:has(.front-title) .paper-folio span:first-child{visibility:hidden}
-.reader-refined .reading-text .md-table:not(.md-wide):has(thead) tbody .sheet-open{display:none}
+
 .reader-desk .reader-header .pdf-part-label{font-variant-numeric:tabular-nums}
 .reader-desk .reader-header .pdf-part-label .reader-format{display:none}
 .reader-desk .reader-header .reader-identity{min-width:0}
@@ -258,3 +419,592 @@
 .reader-refined .reading-text mark[data-color="mint"]{background:#48c8a558}
 .reader-refined .reading-text mark[data-color="sky"]{background:#60a9f868}
 .reader-refined .reading-text mark[data-color="rose"]{background:#f672a363}
+
+.reader-desk .reading-fonts{display:grid;gap:8px;min-width:0;margin:12px 0;grid-template-columns:minmax(0,1fr)}
+.reader-desk .reading-fonts button{min-width:0;padding:4px;min-height:42px;font-size:14px;gap:4px;border:1px solid var(--reader-line);color:var(--reader-ink);background:transparent}
+.reader-desk .reading-fonts button[aria-pressed=true]{color:var(--reader-accent);background:var(--reader-selected);border-color:currentColor}
+.reader-desk .reading-fonts .font-summary{display:flex;padding-inline:10px;font-size:13px}
+.reader-desk .font-summary strong{font-size:16px;margin-left:auto}
+.reader-desk .font-summary[aria-expanded=true] svg{transform:rotate(180deg)}
+.reader-desk .font-options{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px}
+.reader-desk .font-options button{font-size:16px}
+.reader-desk .font-sample{background:var(--paper);color:var(--reader-ink);border:1px solid var(--reader-line);border-radius:8px;padding:10px 6px;font-size:17px;text-align:center;line-height:1.75;overflow-wrap:anywhere}
+.reader-desk .weight-options{grid-template-columns:repeat(5,minmax(0,1fr));gap:4px}
+.reader-desk .weight-options button{font-size:13px;padding:2px;white-space:nowrap}
+.reader-desk .reading-fonts .font-import{color:var(--reader-accent);border-style:dashed}
+.reader-desk .reading-fonts input[hidden]{display:none}
+.reader-desk .reading-fonts small{font-size:12px;line-height:1.6;color:var(--reader-muted)}
+.reader-desk .reading-fonts p{margin:0;color:var(--reader-ink);font-size:13px}
+.reader-desk .device-font{display:grid;grid-template-columns:minmax(0,1fr) 48px;gap:5px}
+.reader-desk .device-font button:first-child{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@media(min-width:380px) and (max-width:760px){
+ .reader-desk .font-options:not(.weight-options){grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
+ .reader-desk .font-options:not(.weight-options) button{font-size:14px;padding-inline:2px;gap:1px}
+ .reader-desk .font-options button svg{display:none}
+}
+
+/* Some Android CJK fonts expose only a regular face. The application
+   shell disables synthesis, so opt reading emphasis back in explicitly. */
+.reader-refined .reading-text.text-page-content :is(.text-reflow-heading,.definition-term,.source-note-label,strong){
+ font-synthesis:weight;font-synthesis-weight:auto
+}
+.reader-refined .reading-text.text-page-content .definition-term{
+ font-weight:700;white-space:normal;overflow-wrap:anywhere
+}
+@media(max-width:760px){
+ .reader-refined .reading-text.text-page-content :is(.text-reflow-heading:not(.part-lead,.front-title),.definition-term,.source-note-label){
+  -webkit-text-stroke:.022em currentColor
+ }
+}
+/* The visible page and both measurement hosts must share these rules. */
+.reader-refined .text-page-content .text-reflow-heading{
+ line-break:strict;word-break:normal;text-autospace:ideograph-alpha ideograph-numeric;
+}
+.reader-refined .text-page-content .text-reflow-heading+:is(.text-reflow-quote,.text-reflow-list,.text-reflow-code,.md-table){
+ break-before:avoid-column;
+}
+.reader-refined .text-page-content .text-source-paragraph:not([data-prose]){
+ text-autospace:ideograph-alpha ideograph-numeric;
+}
+.reader-refined .text-page-content .text-source-paragraph[data-prose=scene]{
+ letter-spacing:.3em;line-height:1.45;break-after:avoid-column;color:var(--reader-muted,currentColor)
+}
+.reader-refined .text-page-content .text-source-paragraph[data-prose=dialogue]{
+ orphans:2;widows:2;line-break:strict;text-align-last:auto
+}
+.reader-refined .text-page-content .text-source-paragraph[data-prose=scene]{
+ break-inside:avoid-column;user-select:none;-webkit-user-select:none
+}
+.reader-refined .text-page-content .thematic-break .text-source-fragment{
+ position:relative;display:block;margin-inline:auto;inline-size:min(7em,42%);block-size:1em;
+ background:linear-gradient(currentColor,currentColor) left center/38% 1px no-repeat,
+            linear-gradient(currentColor,currentColor) right center/38% 1px no-repeat;
+ opacity:.7
+}
+.reader-refined .text-page-content .thematic-break .text-source-fragment::after{
+ content:'';position:absolute;inset:0;margin:auto;inline-size:.3em;block-size:.3em;
+ background:currentColor;transform:rotate(45deg)
+}
+.reader-refined .text-page-content .text-source-paragraph[data-prose=verseLead]{
+ letter-spacing:.08em;line-height:1.55;color:var(--reader-muted,currentColor);break-after:avoid-column
+}
+.reader-refined .text-page-content .text-source-paragraph[data-prose=verse]{
+ line-height:calc(var(--reading-line,1.75) * 1.03);letter-spacing:.055em;break-inside:avoid-column;white-space:normal;orphans:2;widows:2
+}
+.reader-refined .text-page-content .text-source-paragraph:is([data-prose=note],[data-prose=credit],[data-prose=caption]){
+ line-height:1.55;text-wrap:pretty;letter-spacing:.01em
+}
+.reader-refined .text-page-content :is([data-prose=note],[data-prose=credit]){
+ color:var(--reader-muted,currentColor)
+}
+.reader-refined .text-page-content [data-prose=caption]{font-weight:550;break-inside:avoid-column}
+.reader-refined .text-page-content :is([data-prose=caption],.md-table)+[data-prose=note],
+.reader-refined .text-page-content :is(.text-reflow-quote,[data-prose=dialogue])+[data-prose=credit],
+.reader-refined .text-page-content [data-prose=caption]+.md-table{break-before:avoid-column}
+.reader-refined .text-page-content .text-reflow-list{text-wrap:pretty}
+
+/* Treat labels, their data and short notes as a sequence, while still
+   allowing a tall table or long citation to fragment on small screens. */
+.reader-refined .text-page-content .text-source-paragraph[data-prose=caption]{
+ text-wrap:balance;line-break:strict
+}
+.reader-refined .text-page-content [data-prose=caption]:has(+.md-table){break-after:avoid-column}
+.reader-refined .text-page-content .source-note-label{
+ font-weight:600;color:var(--paper-ink);white-space:nowrap
+}
+.reader-refined .text-page-content [data-prose=reference] .wide-brackets{
+ margin-inline:-.34em;white-space:nowrap
+}
+.reader-refined .text-page-content :is(.compact-table-group,.compact-table-notes){break-inside:avoid-column}
+.reader-refined .text-page-content .compact-table-group>.md-table{break-before:avoid-column}
+.reader-refined .text-page-content :is(.compact-table-notes,.md-table+[data-prose=note]){padding-block-start:.34em}
+.reader-refined .text-page-content .compact-table-group+.text-source-paragraph{padding-top:.45em}
+.reader-refined .text-page-content [data-prose=note]+[data-prose=note]{break-before:avoid-column}
+.reader-refined .text-page-content .text-source-paragraph[data-prose=note]{break-inside:avoid-column}
+.reader-refined .text-page-content .text-source-paragraph[data-prose=reference]{
+ line-height:var(--reading-line,1.75);text-wrap:wrap;
+ overflow-wrap:anywhere;word-break:normal;break-inside:avoid-column
+}
+.reader-refined .text-page-content [data-prose=reference] .item-number{
+ text-align:end;padding-inline-end:.34em;font-weight:550;color:var(--reader-muted,currentColor)
+}
+
+/* Questions are a reading unit with the start of their answer. The
+   answer may continue onto later leaves without repeating its label. */
+/* Switch from hanging to run-in labels when the shared gutter would
+   consume more than 30% of a leaf. Use the same leaf size during measurement. */
+.reader-refined .text-page-content .text-source-paragraph[data-numbered]:is([data-prose=question],[data-prose=answer],[data-prose=speech]){
+ --item-width:clamp(0px,calc((var(--line-room) * .30 - var(--number-width)) * 100),var(--number-width))
+}
+.reader-refined .text-page-content .text-source-paragraph[data-prose=question]{
+ font-weight:650;line-height:1.55;break-after:avoid-column;break-inside:avoid-column;
+ text-wrap:wrap
+}
+.reader-refined .text-page-content .text-source-paragraph[data-prose=answer]{
+ break-before:avoid-column;orphans:2;widows:2;text-wrap:wrap
+}
+.reader-refined .text-page-content :is([data-prose=question],[data-prose=answer]) .item-number{
+ text-align:start;font-weight:650;line-height:inherit;vertical-align:baseline;padding-inline-end:.24em
+}
+.reader-refined .text-page-content [data-prose=answer] .item-number{color:var(--reader-muted,currentColor)}
+
+.reader-refined .text-page-content .text-source-paragraph[data-prose=speech]{
+ orphans:2;widows:2;text-wrap:wrap
+}
+.reader-refined .text-page-content [data-prose=speech] .item-number{
+ color:var(--reader-accent,currentColor);font-weight:650;text-align:start;padding-inline-end:.18em
+}
+.reader-refined .text-page-content .text-source-paragraph[data-prose=direction]{
+ color:var(--reader-muted,currentColor);line-height:1.55;text-wrap:balance;
+ break-inside:avoid-column;break-after:avoid-column
+}
+
+/* Keep printed references separate from the reader's own page numbers. */
+.reader-refined .text-page-content .printed-contents{break-inside:avoid-column;line-height:1.55}
+.reader-refined .text-page-content .printed-contents .text-source-fragment{
+ display:flex;align-items:flex-end;gap:.45em;white-space:normal
+}
+.printed-contents .contents-label{min-inline-size:0;overflow-wrap:anywhere;text-wrap:pretty}
+.printed-contents .contents-leader{
+ flex:1 0 1em;color:inherit;opacity:.46;line-height:0;overflow:hidden;margin-block-end:.41em;
+ white-space:nowrap;max-height:0;border-bottom:1px dotted currentColor
+}
+.printed-contents .contents-page{flex:none;font-variant-numeric:tabular-nums;font-weight:450}
+.reader-refined .text-page-content .text-reflow-list[data-list-depth]{
+ white-space:normal;word-break:normal;line-height:var(--reading-line,1.75)
+}
+.reader-refined .text-page-content .text-reflow-list[data-list-depth]::before{text-align:center}
+/* Reserve a hanging gutter in both measured and displayed leaves. On a
+   narrow page leave room for text even when the printed number is long. */
+.reader-refined .text-page-content [data-numbered]{
+ --line-room:calc(var(--leaf-width,100vw) - 2 * min(var(--reading-margin,36px),12vw));
+ --item-width:min(var(--number-width),max(0px,calc(var(--line-room) * .32)));
+ box-sizing:border-box;white-space:normal
+}
+/* Leave more of a narrow line for the text. Mixed and numbered lists
+   retain the full width of the widest label, including across page cuts. */
+.reader-refined .text-page-content[data-heading-fit=compact] .text-reflow-list[data-dot-list]{
+ --item-width:1.08em
+}
+.reader-refined .text-page-content[data-heading-fit=compact] .text-reflow-list[data-dot-list] .item-number{
+ padding-inline-end:.22em
+}
+.reader-refined .text-page-content .item-number{
+ display:inline-block;min-inline-size:var(--item-width);max-inline-size:100%;padding-inline-end:.12em;
+ box-sizing:border-box;white-space:normal;overflow-wrap:anywhere;text-indent:0;
+ font-variant-numeric:tabular-nums;letter-spacing:normal
+}
+/* Generated EPUB counters stay out of selectable text. Match the hanging
+   inline marker used for printed lists; allow a long ordinal to wrap. */
+.reader-refined .reading-text .text-reflow-list[data-numbered][data-marker]::before{
+ position:static;display:inline-block;text-indent:0;text-align:end;box-sizing:border-box;
+ min-inline-size:var(--item-width);max-inline-size:100%;padding-inline-end:.34em;
+ white-space:normal;overflow-wrap:anywhere;letter-spacing:normal
+}
+.reader-refined .text-page-content .text-reflow-list[data-list-depth]{
+ orphans:2;widows:2
+}
+/* Chromium's pretty wrapping may redistribute a long item's final lines
+   after inserting an inline highlight, moving a saved page boundary. */
+.reader-refined .text-page-content .text-reflow-list[data-numbered]{text-wrap:wrap}
+.reader-refined .text-page-content .item-gap{white-space:pre;font-size:0;letter-spacing:0}
+.reader-refined .text-page-content .text-reflow-list .item-number{
+ text-align:end;padding-inline-end:.32em;color:var(--reader-muted,currentColor)
+}
+.reader-refined .text-page-content .text-reflow-heading .item-number{
+ text-align:start;font-weight:600
+}
+.reader-refined .text-page-content .text-reflow-list[data-list-depth="0"]:has(+[data-list-depth="1"]),
+.reader-refined .text-page-content .text-reflow-list[data-list-depth="1"]:has(+[data-list-depth="2"]){break-after:avoid-column}
+.reader-refined .text-page-content .printed-contents:has(+.printed-contents) {margin-block-end:calc(.42em * var(--paragraph-scale,1))}
+
+/* Keep a short introduction together even when made of several PDF rows.
+   A short landscape viewport must still have room to advance. */
+.reader-refined .text-page-content [data-opening-short]{
+ break-before:avoid-column;break-inside:avoid-column
+}
+.reader-refined .text-page-content [data-prose=byline]:has(+[data-opening-short]){break-after:avoid-column}
+.reader-refined .text-page-content .chapter-heading+.section-heading-text{
+ margin-block-start:.45em!important
+}
+@media(max-height:500px){
+ .reader-refined .text-page-content [data-opening-short]{break-inside:auto}
+ .reader-refined .reading-text.text-page-content .chapter-heading:not(:first-child){
+  margin-block-end:calc(.38em * var(--paragraph-scale,1))!important
+ }
+}
+
+/* Keep the part, chapter and author in a single opening hierarchy. */
+.reader-refined .reading-text.text-page-content .part-lead{
+ font-weight:500;line-height:1.5;letter-spacing:.08em;color:var(--reader-muted,currentColor)
+}
+/* An EPUB title may span several inline elements. Only the chapter
+   number gets its own line; the title itself wraps as one phrase. */
+.reader-refined .reading-text.text-page-content .chapter-titled>.text-source-fragment{
+ display:inline;overflow-wrap:anywhere
+}
+.reader-refined .reading-text.text-page-content .chapter-titled>.number-only+.text-source-fragment:last-child,
+.reader-refined .reading-text.text-page-content .chapter-titled>.text-source-fragment:only-child,
+.reader-refined .reading-text.text-page-content .chapter-titled>.number-only{
+ display:block;text-wrap:balance
+}
+.reader-refined .text-page-content .chapter-titled .chapter-number{display:block;break-after:avoid-column}
+.reader-refined .text-page-content .chapter-titled .text-source-fragment>br{display:none}
+/* A block inside the first inline PDF fragment splits the line-balancing
+   context. Keep the chapter number on its own line without isolating the
+   last glyph of the following title across two original text runs. */
+@media(max-width:480px){
+ .reader-refined .text-page-content .chapter-titled>.text-source-fragment:first-child:not(:only-child,.number-only)>.chapter-number{
+  display:inline-block;inline-size:100%;vertical-align:top
+ }
+}
+.reader-refined .text-page-content .text-source-paragraph[data-prose=byline]{
+ color:var(--reader-muted,currentColor);letter-spacing:.05em;line-height:1.6;
+ break-before:avoid-column;break-inside:avoid-column;text-wrap:balance
+}
+@media(max-width:480px),(max-height:540px){
+ .reader-refined .reading-text.text-page-content{
+  padding-block:max(clamp(16px,3.15vh,28px),env(safe-area-inset-top,0px)) max(clamp(20px,3.65vh,32px),env(safe-area-inset-bottom,0px))
+ }
+ .reader-refined .reading-text.text-page-content .front-title.before-chapter{
+  text-align:center;color:var(--reader-muted,currentColor);letter-spacing:.045em;font-size:max(13px,.78em)!important
+ }
+ .reader-refined .reading-text.text-page-content .chapter-titled{
+  font-size:clamp(1.25em,6.8vw,1.38em)!important;letter-spacing:.018em;line-height:1.38
+ }
+ .reader-refined .reading-text .chapter-titled .chapter-number{
+  font-size:max(13px,.65em);line-height:1.6;letter-spacing:.08em
+ }
+ .reader-refined .reading-text.text-page-content .section-heading-text{
+  font-size:clamp(1.16em,6vw,1.22em)!important;line-height:1.48;letter-spacing:.025em
+ }
+ .reader-refined .text-page-content .chapter-heading+.section-heading-text{margin-block-start:.34em!important}
+ .reader-refined .reading-text.text-page-content .text-reflow-heading:not(.chapter-heading,.section-heading-text,.front-title,.part-lead){
+  letter-spacing:.01em;line-height:1.42;line-break:strict
+ }
+ .reader-refined .reading-text.text-page-content .text-reflow-heading+.text-reflow-heading:not(.chapter-heading){
+  margin-block-start:.32em!important
+ }
+ .reader-refined .reading-text.text-page-content .text-reflow-quote:not([data-study]){
+  padding:.42em min(.72em,5%);line-height:1.65
+ }
+}
+
+.reader-refined dialog.reader-footnote{width:min(440px,92vw);max-height:76dvh;padding:18px;overflow:auto;overflow-wrap:anywhere}
+.reader-footnote h2{font-size:17px}
+.reader-footnote p{margin:12px 0 20px;white-space:pre-line;font:clamp(16px,var(--reading-size,18px),24px)/1.75 var(--reading-font,serif);line-break:strict}
+.reader-footnote>div{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.reader-footnote button{min-height:44px}
+.reader-footnote .primary{background:var(--reader-accent);color:var(--reader-on-accent);border-color:transparent}
+
+/* The original separator stays in the source for selection and notes.
+   Wrap between the two phrases instead of stranding the first title glyph. */
+.reader-refined .reading-text.text-page-content[data-leaf-fit=narrow] .section-pair:only-child{
+ display:flex;flex-wrap:wrap;justify-content:center;align-items:baseline;column-gap:.52em
+}
+.reader-refined .text-page-content[data-leaf-fit=narrow] .section-pair:only-child>.section-space{display:none}
+.reader-refined .text-page-content[data-leaf-fit=narrow] .section-pair:only-child>:is(.section-number,.section-title){
+ max-inline-size:100%;min-inline-size:0;text-wrap:balance;overflow-wrap:anywhere
+}
+.reader-refined .text-page-content[data-leaf-fit=narrow] .section-pair:only-child>.section-number{font-size:.87em;letter-spacing:.04em}
+/* In large type a detached section number can consume a whole extra
+   line. Balance the title as a single phrase without splitting the number. */
+.reader-refined .reading-text.text-page-content[data-heading-fit=compact] .section-pair:only-child{
+ display:inline
+}
+.reader-refined .text-page-content[data-heading-fit=compact] .section-pair:only-child>.section-number{
+ white-space:nowrap;letter-spacing:normal
+}
+.reader-refined .text-page-content[data-heading-fit=compact] .section-pair:only-child>.section-space{
+ display:inline;white-space:normal;font-size:.6em;word-spacing:.48em
+}
+.reader-refined .reading-text.text-page-content[data-heading-fit=compact] .section-heading-text{
+ font-size:1.13em!important;line-height:1.4;letter-spacing:normal
+}
+.reader-refined .reading-text.text-page-content[data-heading-fit=compact] .chapter-titled{
+ line-height:1.32;letter-spacing:normal;margin-block-end:calc(.36em * var(--paragraph-scale,1))!important
+}
+.reader-refined .reading-text.text-page-content[data-heading-fit=compact] .text-reflow-heading:not(.chapter-heading,.part-lead,.front-title){
+ line-height:1.36;letter-spacing:normal;margin-block-end:calc(.26em * var(--paragraph-scale,1))!important
+}
+.reader-refined .reading-text.text-page-content[data-heading-fit=compact] .text-reflow-heading+.text-reflow-heading:not(.chapter-heading){
+ margin-block-start:.2em!important
+}
+.reader-refined .reading-text.text-page-content[data-heading-fit=compact] .text-reflow-heading[data-numbered]:not(h1,.chapter-heading){
+ font-size:1.06em!important
+}
+
+/* The two halves of a 回目 have equal rank, even when the source
+   printed them on one physical line. */
+.reader-refined .reading-text.text-page-content .parallel-heading{
+ line-height:1.55;letter-spacing:.06em;text-align:center;break-inside:avoid-column
+}
+.reader-refined .reading-text .parallel-heading>.text-source-fragment,
+.reader-refined .reading-text .parallel-heading .chapter-number{
+ display:block;overflow-wrap:anywhere;text-wrap:balance
+}
+
+/* Chapter opening: keep the subtitle and the attribution with their
+   respective text. Allow a long excerpt to flow on small screens. */
+.reader-refined .reading-text.text-page-content .text-source-paragraph[data-prose=subtitle]{
+ line-height:1.55;letter-spacing:.02em;text-wrap:balance;break-before:avoid-column;break-inside:avoid-column;break-after:avoid-column;color:var(--reader-muted,currentColor)
+}
+.reader-refined .reading-text.text-page-content[data-heading-fit=compact] .text-source-paragraph[data-prose=subtitle]{
+ font-size:clamp(.87em,15px,1em)!important;line-height:1.43;margin-block:0 .38em!important
+}
+.reader-refined .reading-text.text-page-content .text-source-paragraph[data-prose=epigraph]{
+ line-height:var(--reading-line,1.75);text-wrap:balance;break-after:avoid-column
+}
+.reader-refined .text-page-content .verse-phrase{
+ display:inline-block;max-inline-size:100%;text-indent:0;vertical-align:top;overflow-wrap:anywhere;text-wrap:balance
+}
+.reader-refined .text-page-content [data-prose=epigraph]+[data-prose=credit]{
+ margin-inline-end:min(1em,8%);break-before:avoid-column;break-inside:avoid-column
+}
+.reader-refined .text-page-content .text-reflow-quote[data-quote-depth]{
+ white-space:normal;padding-inline:min(.85em,5%);text-wrap:pretty
+}
+.reader-refined .text-page-content .text-reflow-quote[data-quote-before]{
+ margin-block-start:0!important;padding-block-start:0;border-start-end-radius:0
+}
+.reader-refined .text-page-content .text-reflow-quote[data-quote-before=paragraph]{padding-block-start:.5em}
+.reader-refined .text-page-content .text-reflow-quote[data-quote-after]{
+ margin-block-end:0!important;padding-block-end:0;border-end-end-radius:0
+}
+.reader-refined .text-page-content .text-reflow-quote[data-prose=credit]{
+ line-height:1.6;padding-block-start:.28em;break-inside:avoid-column;break-before:avoid-column
+}
+.reader-refined .text-page-content .text-reflow-quote[data-quote-depth]:not([data-quote-depth="1"]){
+ border-inline-start-style:double;border-inline-start-width:4px
+}
+.reader-refined .text-page-content .text-reflow-quote[data-text-continued]{padding-block-start:0}
+
+/* Treat dates, greetings and closings as parts of the letter, not as
+   additional chapter headings. Keep the sender with the date. */
+.reader-refined .text-page-content .text-source-paragraph:is([data-prose=salutation],[data-prose=diaryDate]){
+ font-weight:650;line-height:1.55;break-after:avoid-column;break-inside:avoid-column;text-wrap:balance
+}
+.reader-refined .text-page-content .text-source-paragraph:is([data-prose=letterDate],[data-prose=signedDate],[data-prose=diaryDate]){
+ font-variant-numeric:tabular-nums;word-break:keep-all;white-space:normal;overflow-wrap:anywhere;letter-spacing:.025em
+}
+.reader-refined .text-page-content .text-source-paragraph:is([data-prose=letterDate],[data-prose=signedDate]){
+ color:var(--reader-muted,currentColor);line-height:1.6;break-inside:avoid-column
+}
+.reader-refined .text-page-content .text-source-paragraph:is([data-prose=signature],[data-prose=letterDate],[data-prose=courtesy]){
+ break-after:avoid-column;break-inside:avoid-column
+}
+.reader-refined .text-page-content .text-source-paragraph:is([data-prose=signedDate],[data-prose=courtesy]){
+ break-before:avoid-column
+}
+.reader-refined .text-page-content .text-source-paragraph[data-prose=valediction]{
+ break-after:avoid-column;break-inside:avoid-column
+}
+.reader-refined .text-page-content .text-source-paragraph[data-prose=signature]{font-weight:550;letter-spacing:.04em}
+.reader-refined .text-page-content .text-source-paragraph[data-prose=diaryDate]{color:var(--reader-accent,currentColor)}
+
+/* Compact editorial notes share their geometry in visible and measured
+   columns. A hanging rule distinguishes them without boxing normal prose. */
+.reader-refined .text-page-content [data-study]{--study-ink:var(--reader-accent);overflow-wrap:anywhere}
+.reader-refined .text-page-content [data-study=tip]{--study-ink:#246652}
+.reader-refined .text-page-content [data-study=notice]{--study-ink:#984421}
+.reader-refined.theme-dark .text-page-content [data-study=tip]{--study-ink:#95d8bf}
+.reader-refined.theme-dark .text-page-content [data-study=notice]{--study-ink:#ffb48c}
+.reader-refined .text-page-content [data-study] .source-note-label{
+ color:var(--study-ink);font-weight:650;white-space:normal
+}
+.reader-refined .text-page-content .text-source-paragraph[data-study-title]{
+ font-weight:650;line-height:1.55;break-after:avoid-column;break-inside:avoid-column;text-wrap:balance
+}
+.reader-refined .text-page-content .text-source-paragraph[data-study-title]+p{break-before:avoid-column}
+.reader-refined .text-page-content :is(.text-reflow-quote,.text-source-paragraph)[data-study]:not([data-study-title]){
+ border-inline-start:2px solid var(--study-ink);padding-inline:min(.72em,5%) min(.32em,3%);
+ background:color-mix(in srgb,var(--study-ink) 5%,var(--paper));border-radius:0;
+ line-height:var(--reading-line,1.75);orphans:2;widows:2;text-wrap:wrap
+}
+.reader-refined .text-page-content .text-source-paragraph[data-study]:not([data-study-title]){
+ padding-block:.22em
+}
+.reader-refined .text-page-content :is(.text-reflow-quote,.text-source-paragraph)[data-study][data-study-short]{
+ break-inside:avoid-column;text-wrap:balance
+}
+.reader-refined .text-page-content .text-source-paragraph[data-study][data-text-continued]{padding-block-start:0}
+.reader-refined .text-page-content [data-alert-label]::before{
+ content:attr(data-alert-label);color:var(--study-ink);font-weight:650;margin-inline-end:.65em
+}
+
+/* Repeated heads reserve their own line in the measuring columns as well. */
+.reader-refined .text-page-content .md-table:not(.md-wide) thead{
+ display:table-header-group;break-inside:avoid;break-after:avoid-column
+}
+.md-table .table-continuation{user-select:none;-webkit-user-select:none}
+.reader-refined .text-page-content .md-table:not(.md-wide) :is(td,th){
+ padding-inline:.3em;border-inline-start:0;border-block-start:0
+}
+.reader-refined .text-page-content .md-table:not(.md-wide) tr>:first-child{border-inline-start:1px solid var(--reader-line)}
+.reader-refined .text-page-content .md-table:not(.md-wide) th{border-block-start:1px solid var(--reader-line);text-wrap:balance;vertical-align:middle}
+.reader-refined .reading-text .md-table:not(.md-wide) th:first-child{position:relative}
+.reader-refined .reading-text .md-table:not(.md-wide) th:first-child::after{
+ content:'↗';font:600 .8em/1 var(--ui-font);color:var(--reader-accent);margin-inline-start:.24em
+}
+.reader-refined .reading-text .md-table:not(.md-wide) .sheet-open{
+ position:absolute;inset:0;width:100%;height:100%;min-width:0;min-height:0;float:none;border-radius:0
+}
+.reader-refined .reading-text .md-table:not(.md-wide) .sheet-open::after{content:none}
+.reader-refined .text-page-content .md-table:not(.md-wide) tbody tr:nth-child(even){
+ background:color-mix(in srgb,var(--reader-accent) 4%,transparent)
+}
+.reader-refined .text-page-content .md-table:not(.md-wide){
+ --line-room:calc(var(--leaf-width,100vw) - 2 * min(var(--reading-margin,36px),12vw));
+ font-variant-numeric:tabular-nums lining-nums;letter-spacing:normal
+}
+.reader-refined .text-page-content .md-table[data-columns="4"]{
+ font-size:min(.94em,max(14px,calc(var(--line-room) / 19)))
+}
+.reader-refined .text-page-content .md-table[data-columns="3"]{
+ font-size:min(.94em,max(14px,calc(var(--line-room) / 15)))
+}
+/* Width here is the measured leaf, including on tablet and desktop spreads. */
+.reader-refined .reading-text.text-page-content[data-leaf-fit=narrow]{
+ --source-gap-limit:1.25em;--source-indent-limit:clamp(1em,calc(100% - 13em),2em)
+}
+.reader-refined .text-page-content[data-leaf-fit=narrow] .chapter-titled .chapter-explanation{
+ display:block;font-size:.81em;line-height:1.55;letter-spacing:.015em;
+ text-wrap:balance;break-before:avoid-column;color:var(--reader-muted,currentColor)
+}
+.reader-refined .text-page-content[data-leaf-fit=narrow] .table-label{
+ text-align:start;break-after:avoid-column;font-weight:650
+}
+.reader-refined .text-page-content[data-leaf-fit=narrow] .table-unit{
+ display:block;font-weight:400;font-size:.85em;line-height:1.55;
+ text-wrap:balance;color:var(--reader-muted,currentColor)
+}
+.reader-refined .reading-text.text-page-content[data-leaf-fit=narrow][data-heading-fit=compact] :is(h4,h5,h6).text-reflow-heading:not(.chapter-heading,.section-heading-text){
+ font-size:1.04em!important;line-height:1.46;letter-spacing:normal
+}
+.reader-refined .reading-text.text-page-content[data-leaf-fit=narrow][data-heading-fit=compact] .text-source-paragraph:not([data-prose]){
+ text-justify:auto
+}
+/* Keep an image-only EPUB summary with its original-layout action. */
+.reader-refined .reading-text.text-page-content .text-reflow-heading.epub-summary{
+ break-after:auto;line-height:1.55;text-wrap:wrap
+}
+.reader-refined .epub-summary button[data-epub-summary]{
+ color:var(--reader-accent,currentColor);border:0;background:transparent;
+ font:500 clamp(15px,.72em,19px)/1.4 var(--reading-font,sans-serif);
+ margin-inline-start:.6em;min-height:44px;padding:0 .4em;vertical-align:middle;
+ text-decoration:underline;text-underline-offset:.2em;white-space:nowrap;cursor:pointer
+}
+/* Keep natural character spacing on narrow reflow pages. */
+.reader-refined .text-page-content[data-leaf-fit=narrow] .text-source-paragraph.flow-prose{
+ text-align:start!important;text-justify:auto;text-wrap:pretty
+}
+.reader-refined .text-page-content[data-leaf-fit=narrow].pdf-continuous .text-reflow-heading:not(.chapter-heading){
+ line-height:1.45;letter-spacing:.015em;font-weight:700
+}
+.reader-refined .text-page-content .text-unit.long-unit{
+ text-align:start;letter-spacing:normal;font-variant-east-asian:proportional-width
+}
+
+/* Structure-aware PDF reflow. Apply to both live and measured leaves. */
+.reader-refined .text-page-content [data-book-row=entryTitle]{
+ line-height:1.4;margin-bottom:.3em!important;break-after:avoid-column
+}
+.reader-refined .text-page-content [data-book-row=deck]{
+ line-height:1.55;text-wrap:balance;break-inside:avoid-column;break-before:avoid-column;
+ break-after:avoid-column;color:var(--reader-muted,currentColor)
+}
+.reader-refined .text-page-content :is([data-book-row=nutrition],[data-book-row=serving],[data-book-row=nutrient]){
+ box-sizing:border-box;padding:.19em .7em;line-height:1.45;break-inside:avoid-column;
+ background:color-mix(in srgb,currentColor 5%,transparent);
+ border-inline-start:.14em solid var(--reader-line,currentColor)
+}
+.reader-refined .text-page-content [data-book-row=nutrition]{
+ font-weight:700;font-synthesis:weight;padding-top:.45em;break-after:avoid-column;break-before:avoid-column
+}
+.reader-refined .text-page-content [data-book-row=serving]{
+ padding-bottom:.42em;break-after:avoid-column;color:var(--reader-muted,currentColor)
+}
+.reader-refined .text-page-content [data-book-row=nutrient]{
+ border-block-start:1px solid color-mix(in srgb,currentColor 10%,transparent)
+}
+.reader-refined .text-page-content [data-book-row=serving]+[data-book-row=nutrient]{
+ break-after:avoid-column
+}
+.reader-refined .text-page-content [data-fact-end]:not(:last-child){margin-bottom:.65em!important}
+.reader-refined .text-page-content [data-fact-end]{
+ break-before:avoid-column;padding-bottom:.48em
+}
+.reader-refined .text-page-content [data-book-row=nutrient]>.text-source-fragment{
+ display:flex;justify-content:space-between;align-items:baseline;gap:.45em;
+ font-variant-numeric:tabular-nums;letter-spacing:normal
+}
+.reader-refined .text-page-content [data-book-row=nutrient]>.text-source-fragment>span:last-child{
+ text-align:end;overflow-wrap:anywhere;min-width:0
+}
+.reader-refined .reading-text.text-page-content .text-source-paragraph[data-book-row=ingredient]{
+ padding-inline-start:1em;text-indent:-1em!important;line-height:1.55;break-inside:avoid-column;text-wrap:wrap
+}
+.reader-refined .text-page-content .ingredient-name{
+ display:inline-block;max-inline-size:100%;text-indent:0;overflow-wrap:anywhere;vertical-align:baseline
+}
+.reader-refined .text-page-content [data-book-row=step]{line-height:1.65;orphans:2;widows:2}
+.reader-refined .text-page-content [data-book-row=step] .item-number{font-weight:650}
+.reader-refined .text-page-content .recipe-step-label{
+ display:block;margin-inline-start:calc(-1 * var(--item-width));text-indent:0;
+ font-weight:700;font-style:normal;font-synthesis:weight;break-after:avoid-column
+}
+.reader-refined .text-page-content .recipe-step-label+.item-number{margin-inline-start:calc(-1 * var(--item-width))}
+.reader-refined .text-page-content [data-book-row=recipeField]{line-height:1.6;orphans:2;widows:2}
+.reader-refined .text-page-content [data-book-row=choice]{break-inside:avoid-column;line-height:1.5}
+/* Repeat the food and serving in the reserved running-head space without
+   changing the text offsets or the measured page height. */
+.reader-refined .text-page-window[data-columns="1"] .text-page-visible>[data-book-row=nutrient]:first-child{
+ position:relative
+}
+.reader-refined .text-page-window[data-columns="1"] .text-page-visible>[data-book-row=nutrient]:first-child::before{
+ content:attr(data-context);position:absolute;inset-inline:0;bottom:100%;font-size:12px;
+ line-height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--reader-muted,currentColor)
+}
+
+/* Keep the book identity shrinkable next to the fixed navigation tools. */
+.reader-desk.reader-refined .reader-header .reader-identity{
+ flex:1 1 0;min-inline-size:0;overflow:hidden
+}
+.reader-desk .reader-header .reader-identity>:is(strong,span){
+ max-inline-size:100%;min-inline-size:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis
+}
+@media(min-width:1121px) and (max-width:1399px){
+ .reader-desk.reader-refined .reader-header{gap:5px;padding-inline:10px}
+ .reader-desk .reader-header .reader-scale-reset,.reader-desk .reader-header .reader-original-figures span{display:none}
+}
+
+/* Unpaginated contents entries have their own hierarchy, independent of
+   chapter page breaks and the navigation outline. */
+.reader-refined .reading-text.text-page-content [data-book-row^=toc]{
+ line-height:1.55;letter-spacing:normal;break-inside:avoid-column;line-break:strict;text-wrap:pretty
+}
+.reader-refined .reading-text.text-page-content :is([data-book-row=tocTitle],[data-book-row=tocChapter]){
+ break-after:avoid-column;line-height:1.48;text-wrap:balance
+}
+@media(max-width:760px){
+ .reader-refined .toc-chapter-number{
+  display:block;font-size:.81em;line-height:1.75;color:var(--reader-muted,currentColor)
+ }
+ .reader-refined .toc-chapter-number>span{display:none}
+}
+.reader-refined .text-page-content [data-book-row=tocEntry] .item-number{
+ text-align:start;font-variant-numeric:tabular-nums;color:var(--reader-muted,currentColor)
+}
+.reader-refined .text-page-content [data-book-row=tocDetail]{
+ padding-inline-start:1.9em;color:var(--reader-muted,currentColor)
+}
+.reader-refined .text-page-content [data-book-row=tocEntry]:has(+[data-book-row=tocDetail]){
+ break-after:avoid-column
+}
+.reader-refined .reading-text.text-page-content .text-reflow-heading[data-book-row=sectionTitle]{
+ line-height:1.45;letter-spacing:normal;text-wrap:balance
+}
+.reader-refined .reading-text.text-page-content .text-reflow-heading[data-book-row=sectionLead]{
+ font-size:1.02em!important;line-height:1.55;letter-spacing:normal;-webkit-text-stroke:0;
+ color:var(--reader-muted,currentColor);margin-block-start:.18em!important
+}

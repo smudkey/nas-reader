@@ -4,6 +4,20 @@ import {tapAction,screenTurn,readingShortcut,createNavigationQueue,noteReadingTa
 import * as navigation from '../src/readerNavigation.ts';
 
 const tap={x:20,width:1000,elapsed:100,distance:0,selected:false,interactive:false,blocked:false};
+test('directory tracks split chapters, paragraph headings and exact EPUB targets',()=>{
+ const entries=[
+  {label:'序',section:1,paragraph:0},
+  {label:'正文',section:5,paragraph:0,href:'main.xhtml#a'},
+  {label:'正文',section:5,paragraph:12,href:'main.xhtml#b'},
+  {label:'附录',section:9,paragraph:0}
+ ];
+ assert.equal(navigation.currentChapterIndex(entries,0),-1);
+ assert.equal(navigation.currentChapterIndex(entries,4),0);
+ assert.equal(navigation.currentChapterIndex(entries,5,11),1);
+ assert.equal(navigation.currentChapterIndex(entries,5,12),2);
+ assert.equal(navigation.currentChapterIndex(entries,5,undefined,{href:'main.xhtml#a',label:'正文'}),1);
+ assert.equal(navigation.currentChapterIndex(entries,7,undefined,{href:'unlisted.xhtml'}),2);
+});
 test('reader sides turn in opposite directions and the center reveals controls',()=>{
  assert.equal(tapAction(tap),'previous');
  assert.equal(tapAction({...tap,x:980}),'next');
@@ -113,15 +127,24 @@ test('text bookmarks keep the paragraph and character offset after repagination'
  const target=noteReadingTarget({kind:'bookmark',page:3,anchor:{section:2,mode:'text',offset:4,textOffset:280} as any},'pdf') as any;
  assert.equal(target.mode,'text');assert.equal(target.paragraph,4);assert.equal(target.textOffset,280);
 });
-test('mobile immersion is explicit; exiting keeps the bars visible even in a maximized window',()=>{
- assert.deepEqual(navigation.readerChromeState({mobile:true,immersive:true,visible:false,busy:false}),{focusMode:true,shown:false});
- assert.deepEqual(navigation.readerChromeState({mobile:true,immersive:true,visible:true,busy:false}),{focusMode:true,shown:true});
- assert.deepEqual(navigation.readerChromeState({mobile:true,immersive:false,visible:false,busy:false}),{focusMode:false,shown:true});
- assert.deepEqual(navigation.readerChromeState({mobile:true,immersive:false,maximized:true,visible:false,busy:false}),{focusMode:false,shown:true});
+test('mobile immersion hides reader controls but keeps the system status bar',()=>{
+ const state={mobile:true,immersive:true,visible:false,busy:false};
+ assert.deepEqual(navigation.readerChromeState(state),{focusMode:true,systemFullscreen:false,shown:false});
+ assert.deepEqual(navigation.readerChromeState({...state,visible:true}),{focusMode:true,systemFullscreen:false,shown:true});
+ assert.deepEqual(navigation.readerChromeState({...state,immersive:false}),{focusMode:false,systemFullscreen:false,shown:true});
+});
+test('mobile fullscreen hides both bars from either mode; tapping or editing only reveals reader tools',()=>{
+ for(const immersive of [true,false]){
+  const state={mobile:true,immersive,maximized:true,visible:false,busy:false};
+  assert.deepEqual(navigation.readerChromeState(state),{focusMode:true,systemFullscreen:true,shown:false});
+  for(const reveal of [{visible:true},{busy:true}]){
+   assert.deepEqual(navigation.readerChromeState({...state,...reveal}),{focusMode:true,systemFullscreen:true,shown:true});
+  }
+ }
 });
 test('editing keeps tools visible and desktop normal reading retains its controls',()=>{
  assert.equal(navigation.readerChromeState({mobile:true,immersive:true,visible:false,busy:true}).shown,true);
- assert.deepEqual((navigation as any).readerChromeState?.({mobile:false,immersive:false,visible:false,busy:false}),{focusMode:false,shown:true});
+ assert.deepEqual((navigation as any).readerChromeState?.({mobile:false,immersive:false,visible:false,busy:false}),{focusMode:false,systemFullscreen:false,shown:true});
 });
 test('a submitted page number accepts multiple digits and rejects invalid or out of range values',()=>{
  const target=(navigation as any).pageJumpTarget;assert.equal(typeof target,'function');
@@ -130,8 +153,8 @@ test('a submitted page number accepts multiple digits and rejects invalid or out
  for(const value of ['','0','251','1.2','2e1','-2','99999999999999999999999'])assert.equal(target(value,250),null);
 });
 test('desktop full screen enters focus mode and hides chrome until deliberately revealed',()=>{
- assert.deepEqual((navigation as any).readerChromeState({mobile:false,immersive:false,maximized:true,visible:false,busy:false}),{focusMode:true,shown:false});
- assert.deepEqual((navigation as any).readerChromeState({mobile:false,immersive:false,maximized:true,visible:true,busy:false}),{focusMode:true,shown:true});
+ assert.deepEqual((navigation as any).readerChromeState({mobile:false,immersive:false,maximized:true,visible:false,busy:false}),{focusMode:true,systemFullscreen:true,shown:false});
+ assert.deepEqual((navigation as any).readerChromeState({mobile:false,immersive:false,maximized:true,visible:true,busy:false}),{focusMode:true,systemFullscreen:true,shown:true});
 });
 function input(){const value=(navigation as any).createReadingInput?.();assert.ok(value,'native reading input adapter exists');return value;}
 const center={...point,id:17,x:190,at:100};
@@ -206,4 +229,28 @@ test('the native touch binding cancels only claimed moves and removes its listen
  assert.equal(dispatch('touchstart'),false);assert.equal(dispatch('touchmove'),false);owned=true;assert.equal(dispatch('touchmove'),true);
  assert.equal(dispatch('touchend'),false);assert.equal(dispatch('touchcancel'),false);dispose();assert.equal(dispatch('touchmove'),false);dispatch('touchstart');dispatch('touchend');dispatch('touchcancel');
  assert.deepEqual([starts,moves,ends,cancels],[1,2,1,1]);
+});
+
+test('PDF letterboxes are page-turn areas and swiping a picture never opens its original',()=>{
+ const hit=navigation.insideFigure;
+ assert.equal(hit(30,320,340,640,240,640),false);
+ assert.equal(hit(170,320,340,640,240,640),true);
+ assert.equal(hit(170,25,340,640,700,400),false);
+ assert.equal(hit(170,320,340,640,0,0),false);
+ const ctx={width:390,left:0,blocked:false};
+ const press={id:1,touch:true,x:350,y:180,at:0};
+ const gesture=navigation.createReadingInput();
+ gesture.start('touch',press);
+ assert.equal(gesture.end('touch',{...press,at:120},ctx)?.action,'next');
+ const whiteMargin={...press,figure:17,at:300};
+ gesture.start('touch',whiteMargin);
+ assert.equal(gesture.end('touch',{...whiteMargin,at:400},ctx)?.action,'next');
+ gesture.start('touch',{...whiteMargin,at:500});
+ assert.equal(gesture.end('touch',{...whiteMargin,at:610},{...ctx,edgeTurns:false})?.action,'figure');
+ const photo={...press,figure:17,x:200,at:700};
+ gesture.start('touch',photo);
+ assert.deepEqual(gesture.end('touch',{...photo,at:800},ctx),{action:'figure',source:'tap',page:17});
+ gesture.start('touch',{...photo,at:1000});
+ assert.deepEqual(gesture.end('touch',{...photo,at:1150,x:85},ctx),{action:'next',source:'swipe'});
+ assert.equal(gesture.click({...photo,at:1160},ctx),null);
 });

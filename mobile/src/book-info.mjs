@@ -1,4 +1,4 @@
-const textFields={title:[240,'书名'],author:[240,'作者'],publisher:[240,'出版社'],isbn:[13,'ISBN'],series:[240,'系列'],description:[4000,'简介']};
+const textFields={topic:[32,'主分类'],title:[240,'书名'],author:[240,'作者'],publisher:[240,'出版社'],isbn:[13,'ISBN'],series:[240,'系列'],description:[4000,'简介']};
 const numberFields={year:[9999,'出版年份'],print_pages:[100000,'页数']};
 
 export function bookInfoChanges(book,values){

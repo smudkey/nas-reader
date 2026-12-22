@@ -63,12 +63,20 @@ public class MainActivity extends BridgeActivity {
             });
             ViewCompat.requestApplyInsets(bridge.getWebView());
         }
-        WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView()).setAppearanceLightStatusBars(true);
-        WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView()).setAppearanceLightNavigationBars(true);
+        ReadingSystemBars.initialize(getWindow());
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override public void handleOnBackPressed() {
-                if (bridge != null && bridge.getWebView().canGoBack()) bridge.getWebView().goBack();
-                else finish();
+                if (bridge == null) { finish(); return; }
+                // A preview owns an unsaved draft, so dismiss it before navigating away.
+                bridge.getWebView().evaluateJavascript(
+                    "(() => {const dialog=document.querySelector('dialog.desk-preview[open],dialog.ui-editor[open],dialog.preview-wait[open]');"
+                    + "if(!dialog)return false;dialog.dispatchEvent(new Event('cancel',{cancelable:true}));return true;})()",
+                    handled -> {
+                        if ("true".equals(handled) || isFinishing() || isDestroyed()) return;
+                        if (bridge != null && bridge.getWebView().canGoBack()) bridge.getWebView().goBack();
+                        else finish();
+                    });
+
             }
         });
     }

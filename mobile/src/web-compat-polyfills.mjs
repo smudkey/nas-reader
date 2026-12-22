@@ -1,4 +1,12 @@
+// Foliate groups OPF metadata using both object keys and Map keys (including null).
+import 'core-js/actual/object/group-by.js';
+import 'core-js/actual/map/group-by.js';
+import 'core-js/actual/array/at.js';
+import 'core-js/actual/array/find-last-index.js';
 // APIs used by the NAS PDF.js viewer, in both the page and its PDF worker.
+import 'core-js/actual/array/find-last.js';
+import 'core-js/actual/typed-array/at.js';
+import 'core-js/actual/object/has-own.js';
 import 'core-js/actual/url/parse.js';
 import 'core-js/actual/map/get-or-insert.js';
 import 'core-js/actual/map/get-or-insert-computed.js';

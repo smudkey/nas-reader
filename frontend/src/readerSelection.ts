@@ -13,7 +13,7 @@ export async function copyPassage(quote:string){
  const input=document.createElement('textarea'),focused=document.activeElement as HTMLElement|null;
  input.value=quote;input.readOnly=true;input.style.position='fixed';input.style.opacity='0';input.setAttribute('aria-hidden','true');
  document.body.append(input);input.select();
- try{if(!document.execCommand('copy'))throw new Error('浏览器暂不允许复制。');}
+ try{if(!document.execCommand('copy'))throw new Error('暂时无法复制，请重试。');}
  finally{input.remove();focused?.focus({preventScroll:true});}
 }
 
@@ -59,12 +59,12 @@ export function capturePassage(view:HTMLElement,section:number,text:boolean):Pas
   if(!start||!end||start.closest('.text-page-measure')||start.closest('.missing-text')||end.closest('.missing-text'))return;
   const offset=(element:HTMLElement,node:Node,index:number)=>{
    const prefix=range.cloneRange();prefix.selectNodeContents(element);prefix.setEnd(node,index);
-   return Number(element.dataset.sourceStart||0)+prefix.toString().length;
+   return Number(element.dataset.sourceBase||0)+Number(element.dataset.sourceStart||0)+prefix.toString().length;
   };
   const first=offset(start,range.startContainer,range.startOffset)+raw.length-raw.trimStart().length;
   const last=offset(end,range.endContainer,range.endOffset)-(raw.length-raw.trimEnd().length);
   const anchor:Note['anchor']={section:Number(start.dataset.section),offset:Number(start.dataset.paragraph),textOffset:first,mode:'text'};
-  if(start!==end||start.querySelector('.text-source-syntax')){anchor.endSection=Number(end.dataset.section);anchor.endOffset=Number(end.dataset.paragraph);anchor.endTextOffset=Math.max(0,last);}
+  if(start!==end||start.querySelector('.text-source-syntax,br')){anchor.endSection=Number(end.dataset.section);anchor.endOffset=Number(end.dataset.paragraph);anchor.endTextOffset=Math.max(0,last);}
   return {quote,anchor};
  }
  const pdf=view.querySelector('[data-pdf-page]');

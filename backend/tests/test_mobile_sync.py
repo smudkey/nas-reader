@@ -120,6 +120,19 @@ def test_pdf_text_exchange_reuses_same_original_and_preserves_existing_pages(lib
     path = "/api/mobile/pdf-text"
     initial = client.post(path, json={**payload, "action": "inventory", "want": [1, 2]})
     assert initial.json() == {"version": version, "available": [1], "texts": [{"page": 1, "text": "NAS 已识别文字"}]}
+    # Incremental transfers reuse only the layout of this exact PDF.
+    import json
+    from app.structure import layout_source_key
+    store = client.app.state.store
+    hints = [{"paragraph": 0, "firstIndent": 2, "pdfBox": [.15, .12, .68, .02]}]
+    key = layout_source_key({"format": "pdf", "hash": payload["digest"]})
+    store.run("INSERT OR REPLACE INTO layouts(version_id,source_hash,value) VALUES(?,?,?)",
+              (version, key, json.dumps({"sections": {"0": hints, "1": [{"paragraph": 5}]}})))
+    for want in ([1], [1, 2]):
+        reply = client.post(path, json={**payload, "action": "pull", "want": want}).json()
+        assert reply["texts"] == [{"page": 1, "text": "NAS 已识别文字", "structure": hints}]
+    store.run("UPDATE layouts SET source_hash='old' WHERE version_id=?", (version,))
+    assert "structure" not in client.post(path, json={**payload, "action": "inventory", "want": [1]}).json()["texts"][0]
     batch = {"action": "push", "version": version,
              "changes": [{"page": 1, "text": "不能覆盖"}, {"page": 2, "text": "手机新识别的正文"}]}
     first = client.post(path, json={**payload, **batch})
@@ -180,3 +193,51 @@ def test_mobile_import_is_resumable_and_skips_identical_nas_books(library):
     assert skipped["version"] == uploaded["version"]
     assert len(client.get("/api/books").json()["books"]) == 2
     assert client.get("/api/books/" + uploaded["book"]).json()["title"] == "mobile demo"
+
+
+def test_phone_repair_relinks_missing_bytes_but_respects_removal(library):
+    client, book, version = library
+    data = b"Chapter 1\n\nRead offline."
+    payload = {"library": client.get("/api/mobile/identity").json()["library"],
+               "digest": hashlib.sha256(data).hexdigest(), "filename": "copy.txt", "size": len(data)}
+    def send(action, **extra):
+        return client.post("/api/mobile/import", json={**payload, "action": action, **extra})
+
+    assert client.post("/api/books/remove", json={"book_ids": [book["id"]]}).is_success
+    assert send("start").status_code == 409
+    assert client.post("/api/books/restore", json={"book_ids": [book["id"]]}).is_success
+    store = client.app.state.store
+    from pathlib import Path
+    original = Path(store.one("SELECT path FROM versions WHERE id=?", (version,))["path"])
+    original.rename(original.with_suffix(".missing"))
+    assert send("start").json() == {"outcome": "pending", "offset": 0}
+    assert send("chunk", offset=0, data=base64.b64encode(data).decode()).is_success
+    assert send("finish").json()["version"] == version
+    assert send("start").json()["outcome"] == "existing"
+    assert len(client.get("/api/books").json()["books"]) == 1
+    assert Path(store.one("SELECT path FROM versions WHERE id=?", (version,))["path"]).read_bytes() == data
+
+
+def test_phone_finish_permission_failure_keeps_verified_part_for_retry(library, monkeypatch):
+    from pathlib import Path
+    client, _, _ = library
+    data = b"Preserve this mobile upload after an app user change"
+    payload = {"library": client.get("/api/mobile/identity").json()["library"],
+               "digest": hashlib.sha256(data).hexdigest(), "filename": "resume.txt", "size": len(data)}
+    def send(action, **extra):
+        return client.post("/api/mobile/import", json={**payload, "action": action, **extra})
+
+    assert send("chunk", offset=0, data=base64.b64encode(data).decode()).is_success
+    real_replace = Path.replace
+    def blocked(path, target):
+        if path.suffix == ".part" and target.parent.name == "uploads":
+            raise PermissionError("restricted test path")
+        return real_replace(path, target)
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "replace", blocked)
+        error = send("finish")
+        assert error.status_code == 503
+        assert "uploads" in error.json()["detail"] and "restricted test path" not in error.text
+    assert send("start").json()["offset"] == len(data)
+    assert send("finish").json()["outcome"] == "added"
+    assert send("start").json()["outcome"] == "existing"

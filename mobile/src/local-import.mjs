@@ -1,3 +1,5 @@
+import {classifyTopic} from './auto-topic.mjs';
+import {defaultTopics} from '@reader/topicSuggestions.ts';
 import {markdownParts} from './markdown-parts.mjs';
 import {sha256} from '@noble/hashes/sha256';
 import {bytesToHex} from '@noble/hashes/utils';
@@ -35,12 +37,12 @@ async function extract(file,fmt,progress){
    for(let index=0;index<Math.min(2,sections.length);index++){
     const page=await document.getPage(index+1);
     try{
-     const {text,state,fallback}=await inspectPdfPage(page);
-     Object.assign(sections[index],{text,pdfTextState:state,...(fallback?{pdfTextFallback:fallback}:{})});
+     const {text,state,fallback,structure}=await inspectPdfPage(page);
+     Object.assign(sections[index],{text,structure,pdfTextState:state,...(fallback?{pdfTextFallback:fallback}:{})});
     }finally{page.cleanup();}
    }
    const info=(await metadata).info??{};
-   return {title:info.Title,author:info.Author,isbn:isbnOf(info.ISBN,info.Custom?.ISBN),sections};
+   return {title:info.Title,author:info.Author,subject:[info.Subject,info.Keywords].filter(Boolean).join(' '),isbn:isbnOf(info.ISBN,info.Custom?.ISBN),sections};
   }finally{await job.destroy().catch(()=>{});URL.revokeObjectURL(url);}
  }
  if(fmt==='epub'){
@@ -65,7 +67,8 @@ async function extract(file,fmt,progress){
     sections.push({n,title:doc?.querySelector('h1,h2,title')?.textContent?.trim()||'第 '+(n+1)+' 节',text,structure});
    }
    const author=Array.isArray(book.metadata?.author)?book.metadata.author.map(item=>nameText(item.name??item)).join('、'):nameText(book.metadata?.author);
-   return {title:nameText(book.metadata?.title),author,isbn:isbnOf(book.metadata?.identifier,book.metadata?.altIdentifier),sections};
+   const subject=[book.metadata?.subject].flat().filter(Boolean).map(t=>nameText(t.name??t)).join(' ');
+   return {title:nameText(book.metadata?.title),author,subject,description:nameText(book.metadata?.description),isbn:isbnOf(book.metadata?.identifier,book.metadata?.altIdentifier),sections};
   }finally{book.destroy?.();}
  }
  if(file.size>32*1024*1024)throw new Error('纯文字图书上限为 32 MB。');
@@ -87,7 +90,7 @@ async function extract(file,fmt,progress){
  return {sections};
 }
 
-export async function importLocal(file,origin='',progress=()=>{}){
+export async function importLocal(file,origin='',progress=()=>{},choices=defaultTopics){
  const format=file.name.split('.').at(-1)?.toLowerCase();
  if(!formats.has(format)||!file.size||file.size>300*1024*1024)throw new Error('请选择不超过 300 MB 的 PDF、EPUB、TXT 或 Markdown 文件。');
  progress('正在校验原件…');
@@ -95,14 +98,17 @@ export async function importLocal(file,origin='',progress=()=>{}){
  const old=await getBook(key);
  if(old&&!old.released)return {key,existing:true};
  progress('正在整理正文…');
- const {sections,title,author,isbn}=await extract(file,format,progress);
+ const {sections,title,author,isbn,subject,description}=await extract(file,format,progress);
  if(!sections?.length)throw new Error('没有找到可读的正文或页面。');
  const bookId=hash.slice(0,32),versionId=hash.slice(32);
  const version={id:versionId,book_id:bookId,format,pages:format==='pdf'?sections.length:0,
   text_pages:sections.filter(section=>section.text.trim()).length,filename:file.name,available:true,error:''};
- const book={id:bookId,title:typeof title==='string'&&title.trim()?title.trim():file.name.replace(/\.[^.]+$/,''),author:author??'',
+ const signals={title:typeof title==='string'?title.slice(0,512):'',stem:file.name.replace(/\.[^.]+$/,'').slice(0,512),subject:subject?.slice(0,1200)};
+ const topic=classifyTopic(choices,{...signals,description},sections);
+ const topicProbe=!topic&&format==='pdf'?{...signals,choices}:undefined;
+ const book={id:bookId,topic,title:typeof title==='string'&&title.trim()?title.trim():file.name.replace(/\.[^.]+$/,''),author:author??'',
   status:'to_read',tags:[],isbn:isbn??'',versions:[version]};
- await saveDownload({key,local:true,book,version,bytes:file.size,hash,original:file,content:{version,sections}},
+ await saveDownload({key,local:true,book,version,topicProbe,bytes:file.size,hash,original:file,content:{version,sections,epubImagesIndexed:format==='epub'}},
   {...newReadingState({status:'to_read'}),importTarget:{origin}});
  return {key,existing:false};
 }

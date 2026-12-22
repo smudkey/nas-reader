@@ -141,3 +141,95 @@ def test_restore_rebinds_existing_shelves_and_keeps_unavailable_members_in_order
     assert recovered["id"] == "missing-book"
     assert recovered["versions"][0]["available"] is True
     assert next(row for row in http.get("/api/shelves").json() if row["id"] == "shelf-from-backup")["book_ids"][-1] == "missing-book"
+
+def test_partial_backup_rebinds_only_selected_records(library):
+    http, store = library
+    bid, _, _, backup = same_file_from_another_library(http)
+    backup['tables']['pages'] = [{'text': 'legacy extracted text'}]
+    backup['tables']['layouts'] = [{'value': 'legacy layout'}]
+    http.post('/api/restore?items=notes', json=backup).raise_for_status()
+    assert store.one('SELECT book_id FROM notes')['book_id'] == bid
+    assert not store.one('SELECT * FROM progress') and not store.one('SELECT * FROM shelves')
+    assert not store.one('SELECT favorite FROM books')['favorite']
+    for endpoint in ('/api/backup', '/api/backup/download'):
+        partial = http.get(endpoint+'?items=notes').raise_for_status().json()
+        assert set(partial['tables']) == {'notes', 'book_refs'}
+        assert set(partial['tables']['book_refs'][0]) == {'id','book_id','hash'}
+        assert http.get(endpoint+'?items=pages,layouts').status_code == 400
+        assert http.get(endpoint+'?items=').status_code == 400
+        assert not {'pages','layouts'} & http.get(endpoint).json()['tables'].keys()
+    store.run('DELETE FROM notes')
+    http.post('/api/restore', json=partial).raise_for_status()
+    assert store.one('SELECT book_id FROM notes')['book_id'] == bid
+    store.run('DELETE FROM notes')
+    partial['tables']['book_refs'][0]['hash'] = 'f'*64
+    assert http.post('/api/restore', json=partial).json()['skipped'] == 1
+    assert not store.one('SELECT * FROM notes')
+
+
+def test_preview_is_bound_to_last_selection(library):
+    import json
+    http, store = library
+    bid, _, _, backup = same_file_from_another_library(http)
+    response = http.post('/api/restore/preview?choose=true', files={'file':('test.json', json.dumps(backup))})
+    path = '/api/restore/'+response.json()['attempt']
+    assert http.get(path).json()['state'] == 'choosing'
+    assert http.post(path+'/apply').status_code == 409
+    assert http.post(path+'/select?items=layouts').status_code == 400
+    http.post(path+'/select?items=notes').raise_for_status()
+    assert http.get(path).json()['notes'] == 1
+    http.post(path+'/select?items=shelves,progress').raise_for_status()
+    plan = http.get(path).json()
+    assert plan['notes'] == 0 and plan['shelves'] == plan['progress'] == 1
+    assert not store.one('SELECT * FROM progress')
+    http.post(path+'/apply').raise_for_status()
+    assert http.get(path).json()['state'] == 'done'
+    assert http.get('/api/shelves').json()[0]['book_ids'] == [bid]
+    assert not store.one('SELECT * FROM notes')
+    assert not {'pages','layouts'} & http.get('/api/restore/previous').json()['tables'].keys()
+
+
+def test_background_export_is_session_bound_and_reusable(library):
+    http, _ = library
+    task = http.post('/api/backup/task?items=shelves,progress').raise_for_status().json()
+    url = '/api/backup/task/file?attempt='+task['id']
+    assert http.get('/api/backup/task').json()['percent'] == 100
+    with TestClient(http.app, headers={'X-Requested-With':'NASReader'}) as other:
+        other.post('/api/auth/login',json={'password':'backup-fixture-password'}).raise_for_status()
+        assert other.get(url).status_code == 404
+    first = http.get(url).raise_for_status()
+    assert set(first.json()['tables']) == {'shelves','progress','book_refs'}
+    assert first.content == http.get(url).content
+    http.delete('/api/backup/task?attempt='+task['id']).raise_for_status()
+    assert http.get(url).status_code == 404
+
+def test_personal_records_round_trip_without_paths_or_book_data(library):
+    http, store = library
+    bid, _, _, backup = same_file_from_another_library(http)
+    http.post('/api/restore',json=backup).raise_for_status()
+    fields = 'notes,progress,stats,preferences,shelves,wishlist'
+    result = http.get('/api/backup/download?items='+fields).raise_for_status().json()
+    assert not {'books','versions','manual_covers','directories','pages','layouts'} & result['tables'].keys()
+    assert [r['book_id'] for r in result['tables']['book_refs']] == [bid]
+    for table in ('notes','shelves','progress'):
+        store.run('DELETE FROM '+table)
+    assert http.post('/api/restore',json=result).raise_for_status().json()['skipped'] == 0
+    assert http.get('/api/shelves').json()[0]['book_ids'] == [bid]
+    assert store.one('SELECT book_id FROM notes')['book_id'] == bid
+    assert store.one('SELECT version_id FROM progress')
+
+
+def test_background_error_is_visible_and_can_be_dismissed(library,monkeypatch):
+    from app import backup_export
+    import errno
+    http, _ = library
+    def full(*args,**kwargs):
+        raise OSError(errno.ENOSPC, 'internal fixture path')
+    with monkeypatch.context() as patch:
+        patch.setattr(backup_export,'write_snapshot',full)
+        http.post('/api/backup/task?items=covers').raise_for_status()
+    job = http.get('/api/backup/task').json()
+    assert job['state']=='failed' and '空间不足' in job['detail']
+    assert 'fixture' not in job['detail']
+    http.delete('/api/backup/task?attempt='+job['id']).raise_for_status()
+    assert http.get('/api/backup/task').json()['state']=='idle'

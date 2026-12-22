@@ -19,7 +19,7 @@ export function projectShelves(source,shelves,books,previous){
  return {...source,shelves:ordered,books:[...members].map(id=>{
   const book=current.get(id);
   if(!book)return missingBook(id,cached.get(id));
-  return {id:book.id,title:book.title,author:book.author,publisher:book.publisher,year:book.year,print_pages:book.print_pages,
+  return {id:book.id,title:book.title,author:book.author,topic:book.topic,tags:book.tags,publisher:book.publisher,year:book.year,print_pages:book.print_pages,
    status:book.status,progress:book.progress,
    versions:(book.versions??[]).filter(version=>formats.has(version.format))
     .map(({id,format,filename,available,pages,hash})=>({id,format,filename,available,pages,hash:digest(hash)}))};

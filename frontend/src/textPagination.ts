@@ -9,26 +9,38 @@ export function annotationStart(text:string,quote:string,offset?:number){
  if(offset!==undefined)return Number.isInteger(offset)&&offset>=0&&text.slice(offset,offset+quote.length)===quote?offset:-1;
  return text.indexOf(quote);
 }
-type PassageBlock={section:number;paragraph:number;text:string};
+type PassageBlock={section:number;paragraph:number;text:string;sourceOffset?:number};
+export const passageKeyOf=(block:PassageBlock)=>block.section+':'+block.paragraph+(block.sourceOffset?':'+block.sourceOffset:'');
+// A physical PDF row may yield a left and a right column. Resolve by the
+// original character offset; end offsets are exclusive.
+export function passagePositions(blocks:readonly PassageBlock[]){
+ const first=new Map<string,number>(),right=new Map<string,number>();
+ blocks.forEach((b,i)=>(b.sourceOffset?right:first).set(b.section+':'+b.paragraph,i));
+ return (section?:number,paragraph?:number,offset=0,end=false)=>{
+  const key=section+':'+paragraph,second=right.get(key);
+  if(second!==undefined&&offset-(end?1:0)>=blocks[second].sourceOffset!)return second;
+  return first.get(key);
+ };
+}
 type PassageNote={color?:string;kind:string;quote:string;note?:string;important?:boolean;anchor:{section?:number;offset?:number;textOffset?:number;endSection?:number;endOffset?:number;endTextOffset?:number;cfi?:string;rects?:number[][];mode?:string}};
 export type PassageMark={color?:string;start:number;end:number;important:boolean;remark:string};
 
 export function indexPassageMarks(blocks:readonly PassageBlock[],notes:readonly PassageNote[]){
  const result=new Map<string,PassageMark[]>();
  if(!notes.length)return result;
- const key=(block:PassageBlock)=>`${block.section}:${block.paragraph}`;
- const positions=new Map(blocks.map((block,i)=>[key(block),i]));
+ const positions=passagePositions(blocks);
  const offset=(value:number|undefined,size:number)=>Number.isInteger(value)&&value!>=0&&value!<=size;
  for(const note of notes){
   const {anchor,quote}=note;
   if(!quote||(note.kind!=='highlight'&&note.kind!=='annotation')||anchor.cfi||anchor.rects||anchor.mode&&anchor.mode!=='text')continue;
-  const from=positions.get(`${anchor.section}:${anchor.offset}`);
+  const from=positions(anchor.section,anchor.offset,anchor.textOffset);
   if(from===undefined)continue;
-  const to=positions.get(`${anchor.endSection}:${anchor.endOffset}`);
-  const start=anchor.textOffset,end=anchor.endTextOffset;
+  const to=positions(anchor.endSection,anchor.endOffset,anchor.endTextOffset,true);
+  const start=anchor.textOffset===undefined?undefined:anchor.textOffset-(blocks[from].sourceOffset??0);
+  const end=anchor.endTextOffset===undefined||to===undefined?undefined:anchor.endTextOffset-(blocks[to].sourceOffset??0);
   const add=(at:number,left:number,right:number)=>{
    if(right<=left)return;
-   const k=key(blocks[at]),spans=result.get(k)??[];
+   const k=passageKeyOf(blocks[at]),spans=result.get(k)??[];
    spans.push({...(note.color?{color:note.color}:{}),start:left,end:right,important:!!note.important,remark:note.note||''});
    result.set(k,spans);
   };

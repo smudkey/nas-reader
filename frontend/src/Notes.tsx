@@ -1,3 +1,4 @@
+import {desktop} from './desktop';
 import {useState} from 'react';
 import {api,askConfirm,notify,run,type Note} from './api';
 import {Dialog} from './components';
@@ -22,7 +23,7 @@ export default function Notes(){
    <form onSubmit={event=>{
     event.preventDefault();if(saving)return;
     const form=new FormData(event.currentTarget),note=String(form.get('note')||''),color=String(form.get('color')||'yellow');setSaving(true);
-    void run(api('/notes/'+editing.id,'PATCH',{revision:editing.revision,note,color}).then(async()=>{setEditing(null);await refresh();notify('已保存到 NAS');}).finally(()=>setSaving(false)));
+    void run(api('/notes/'+editing.id,'PATCH',{revision:editing.revision,note,color}).then(async()=>{setEditing(null);await refresh();notify(desktop?'已保存到本机':'已保存到 NAS');}).finally(()=>setSaving(false)));
    }}>
     {editing.quote&&<blockquote>{editing.quote}</blockquote>}
     <label>注释<textarea name="note" rows={8} defaultValue={editing.note} autoFocus/></label>

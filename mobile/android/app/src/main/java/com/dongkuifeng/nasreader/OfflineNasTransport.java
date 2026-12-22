@@ -97,14 +97,14 @@ final class OfflineNasTransport {
     }
 
     private JSObject request(String path, JSONObject body, boolean quick) throws Exception {
-        if (NasOrigin.PUBLIC.equals(mode) && body!=null && ("/api/mobile/import".equals(path)
+        if (NasOrigin.PUBLIC.equals(mode) && body!=null && ("/api/catalog/layout".equals(path) || "/api/catalog/auto-topics".equals(path) || "/api/mobile/import".equals(path)
                 || "/api/mobile/sync".equals(path) || "/api/mobile/pdf-text".equals(path)
                 || path!=null && BOOK_COVER.matcher(path).matches()))
             throw new OfflineError("公网 HTTP 暂停自动上传和同步。",403);
         boolean reorder = path != null && SHELF_ORDER.matcher(path).matches() && body != null;
         boolean editBook = path != null && BOOK_METADATA.matcher(path).matches() && body != null;
         boolean cover = path != null && BOOK_COVER.matcher(path).matches();
-        boolean sync = (cover || "/api/catalog/notes".equals(path) || "/api/search/text".equals(path) || "/api/smart-shelves".equals(path) || "/api/catalog/pick".equals(path) || "/api/mobile/wishlist".equals(path) || "/api/mobile/sync".equals(path) || "/api/mobile/import".equals(path) || "/api/mobile/pdf-text".equals(path) ||
+        boolean sync = (cover || "/api/catalog/auto-topics".equals(path) || "/api/catalog/messages".equals(path) || "/api/catalog/layout".equals(path) || "/api/catalog/home".equals(path) || "/api/catalog/notes".equals(path) || "/api/search/text".equals(path) || "/api/smart-shelves".equals(path) || "/api/catalog/pick".equals(path) || "/api/mobile/wishlist".equals(path) || "/api/mobile/sync".equals(path) || "/api/mobile/import".equals(path) || "/api/mobile/pdf-text".equals(path) ||
             "/api/shelves".equals(path) || path != null && SHELF_MEMBERSHIP.matcher(path).matches()) && body != null;
         if (!sync && !reorder && !editBook && (path == null || !GET.matcher(path).matches() || body != null))
             throw new OfflineError("不支持此书库操作。", 400);

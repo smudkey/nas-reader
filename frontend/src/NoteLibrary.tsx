@@ -17,7 +17,7 @@ export default function NoteLibrary<T extends NoteBookRecord>({rows,hash,base,lo
  const groups=useMemo(()=>groupNoteBooks(rows),[rows]);
  const book=bookKey?groups.find(group=>group.key===bookKey):noteId?groups.find(group=>group.rows.some(row=>row.note.id===noteId)):undefined;
  const detail=noteId?book?.rows.find(row=>row.note.id===noteId):undefined;
- const [homeKind,setHomeKind]=useState('all');
+ const [homeKind,setHomeKind]=useState(()=>params.get('kind')==='important'?'important':'all');
  const found=useMemo(()=>searchNotebooks(groups,query,homeKind),[groups,query,homeKind]);
  const records=book?.rows.filter(({note})=>matchesNote(note,content,kind))??[];
  const kinds=(value:string,change:(value:string)=>void)=><select aria-label="笔记类型" value={value} onChange={event=>{change(event.target.value);setLimit(24);}}>

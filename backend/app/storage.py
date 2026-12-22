@@ -35,6 +35,10 @@ class Store:
             CREATE TABLE IF NOT EXISTS removed_books(book_id TEXT PRIMARY KEY REFERENCES books(id) ON DELETE CASCADE,removed_at TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS versions(id TEXT PRIMARY KEY,book_id TEXT REFERENCES books(id),hash TEXT UNIQUE,path TEXT,format TEXT,pages INTEGER DEFAULT 0,text_pages INTEGER DEFAULT 0,available INTEGER DEFAULT 1,error TEXT DEFAULT '',derived TEXT DEFAULT '',created TEXT);
             CREATE INDEX IF NOT EXISTS versions_book_cover ON versions(book_id,format,created);
+            CREATE TABLE IF NOT EXISTS pending_topics(
+                version_id TEXT PRIMARY KEY REFERENCES versions(id) ON DELETE CASCADE,
+                title TEXT NOT NULL, subject TEXT NOT NULL
+            );
             CREATE TABLE IF NOT EXISTS source_names(
                 version_id TEXT PRIMARY KEY REFERENCES versions(id) ON DELETE CASCADE,filename TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS versions_source_path ON versions(path);
@@ -121,6 +125,10 @@ class Store:
             ''')
             # Web and worker may start together; serialize the additive migration.
             db.execute('BEGIN IMMEDIATE')
+            columns={r['name'] for r in db.execute('PRAGMA table_info(maintenance)')}
+            for name,definition in [('io_mode',"TEXT NOT NULL DEFAULT 'balanced'"),('window_start','TEXT'),('window_end','TEXT')]:
+                if name not in columns:
+                    db.execute(f'ALTER TABLE maintenance ADD COLUMN {name} {definition}')
             from .accounts import migrate
             migrate(db)
             from .discovery import prepare_index
@@ -128,9 +136,14 @@ class Store:
             if 'parent_id' not in {row['name'] for row in db.execute('PRAGMA table_info(jobs)')}:
                 db.execute('ALTER TABLE jobs ADD COLUMN parent_id TEXT')
             book_columns={row['name'] for row in db.execute('PRAGMA table_info(books)')}
-            for name in ('isbn','series','description'):
+            for name in ('isbn','series','description','topic'):
                 if name not in book_columns:
                     db.execute(f"ALTER TABLE books ADD COLUMN {name} TEXT NOT NULL DEFAULT ''")
+            db.execute('CREATE INDEX IF NOT EXISTS books_topic ON books(topic)')
+            # An explicit reset to 待分类 is also a decision, even if the old topic was empty.
+            db.execute('''CREATE TRIGGER IF NOT EXISTS clear_pending_topic AFTER UPDATE OF topic ON books
+                BEGIN DELETE FROM pending_topics WHERE version_id IN
+                    (SELECT id FROM versions WHERE book_id=NEW.id); END''')
             from .job_center import ISSUES
             db.execute('CREATE INDEX IF NOT EXISTS reports_with_issues ON import_reports(job_id) WHERE '+ISSUES)
             db.execute('CREATE INDEX IF NOT EXISTS jobs_parent_created ON jobs(parent_id,created DESC)')

@@ -152,6 +152,23 @@ def last_scans(db):
         ) SELECT * FROM ranked WHERE rank=1""")}
 
 
+def background_status(db, search_index):
+    from .maintenance import read_settings, window_open, POLICIES
+    prefs=read_settings(db)
+    # Use the same high-water mark as the indexer. A rowid can have gaps
+    # after removals, so report an estimate, never an exact page count.
+    indexed=last=0
+    if search_index:
+        indexed=db.execute('SELECT last FROM passage_cursor WHERE id=1').fetchone()[0]
+        last=db.execute('SELECT coalesce(max(rowid),0) FROM pages').fetchone()[0]
+    layout=db.execute("""SELECT count(*),sum(status='running') FROM jobs
+        WHERE type='layout' AND status IN ('queued','running') AND cancel=0""").fetchone()
+    return dict(mode=prefs['io_mode'],rate=POLICIES[prefs['io_mode']][0],
+                start=prefs['window_start'],end=prefs['window_end'],paused=not window_open(prefs),
+                index_percent=int(100*indexed/last) if last>indexed else None,
+                layouts=layout[0],layout_running=bool(layout[1]))
+
+
 def overview(store, active_page, active_size, archive_page, archive_size, include_archive,
              archive_status='all', include_attention=False, locate=''):
     with store.db() as db:
@@ -198,6 +215,7 @@ def overview(store, active_page, active_size, archive_page, archive_size, includ
         _summaries(db, active['items'] + archive['items'])
         latest = db.execute("SELECT id FROM jobs WHERE type='scan' AND status='done' ORDER BY updated DESC,rowid DESC LIMIT 1").fetchone()
         return {'active': active, 'archive': archive, 'attention_count': attention_count,
+                'background': background_status(db, store.search_index),
                 'latest_scan_id': latest[0] if latest else None,
                 'scans': scan_states(db,active_size) if total else []}
 

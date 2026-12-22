@@ -1,9 +1,12 @@
-import {getContent,getTextIndices,saveTextIndex} from './offline-db.mjs';
-import {textIndexSignature,textIndexSource,textIndexStyles} from '@reader/textIndexProfile';
+import {readingContent} from './offline-content.mjs';
+import {getTextIndices,saveTextIndex} from './offline-db.mjs';
+import {readerPaper} from '@reader/readerLayout';
+import {prepareFont} from '@reader/readerFonts';
+import {layoutPreferences,pageFlow,textIndexSignature,textIndexSource,textIndexStyles} from '@reader/textIndexProfile';
 
 const profileKey='reader:text-index-profile';
 const state=new Map(),settled=new Set(),revision=new Map();
-let entries=[],foreground='',running=false,delay;
+let entries=[],foreground='',fontScope='',running=false,delay;
 const pause=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 function report(key,percent,phase='working'){
  const value={percent,phase},previous=state.get(key);
@@ -20,15 +23,20 @@ export const readerIndexStore=key=>({
  report:percent=>report(key,percent,percent===100?'ready':'working'),
  profile:profile=>{try{localStorage.setItem(profileKey,JSON.stringify(profile));}catch{/* Storage is optional. */}},
 });
-function geometry(){
+function geometry(prefs){
+ // Match the text viewport's block padding until we have a measured height (including toolbars).
+ let height=innerHeight-(innerWidth>760?24:0);
  try{
   const p=JSON.parse(localStorage.getItem(profileKey)||'null');
-  if(p&&Math.abs(p.windowWidth-innerWidth)<=1&&p.width>150&&p.height>150)return p;
+  if(p&&Math.abs(p.windowWidth-innerWidth)<=1&&Math.abs(p.windowHeight-innerHeight)<=1&&
+     p.height>150&&p.height<=innerHeight)height=p.height;
  }catch{/* Fall back to the current screen. */}
- return {width:innerWidth,height:screen.width===innerWidth&&screen.height>=innerHeight&&screen.height-innerHeight<160?screen.height:innerHeight};
+ const {columns,paperWidth}=readerPaper(innerWidth,prefs,{height});
+ return {width:paperWidth??innerWidth,height,columns};
 }
 
-export function updateTextQueue(books,readingKey){
+export function updateTextQueue(books,readingKey,scope){
+ fontScope=scope;
  const remaining=new Set(books.map(book=>book.key));
  for(const key of state.keys())if(!remaining.has(key)){state.delete(key);settled.delete(key);revision.delete(key);}
  entries=books;foreground=readingKey;
@@ -47,7 +55,7 @@ async function prepare(){
  running=true;
  try{
   const {analyseText}=await import('@reader/readerAnalysis');
-  const {measureTextWindow}=await import('@reader/textPageLayout');
+  const {measureReaderWindow}=await import('@reader/textPageLayout');
   for(const entry of [...entries].sort((a,b)=>Number(b.state?.status==='reading')-Number(a.state?.status==='reading'))){
    if(foreground||document.hidden)return;
    if(settled.has(entry.key)||!entries.some(book=>book.key===entry.key))continue;
@@ -55,15 +63,23 @@ async function prepare(){
    const cancelled=()=>foreground||document.hidden||(revision.get(entry.key)??0)!==sequence||!entries.some(book=>book.key===entry.key);
    let host;
    try{
-    const content=await getContent(entry.key);
+    const content=await readingContent(entry);
     if(!content){settled.add(entry.key);continue;}
-    if(!content.sections.some(section=>section.text?.trim())){
+    // A provisional foreground index contains placeholder pages. Do not
+    // invest a full background pass or announce completion until OCR settles.
+    if(entry.version.format==='pdf'&&content.sections.some(s=>s.pdfTextState==='pending'||s.pdfTextState==='scan')){
+     report(entry.key,0,'ocr');settled.add(entry.key);continue;
+    }
+    if(!content.sections.some(section=>section.text?.trim()||section.pdfTextState==='image')){
      report(entry.key,0,entry.version.format==='pdf'?'ocr':'empty');settled.add(entry.key);continue;
     }
     if(cancelled())return;
-    const prefs=entry.state?.preferences??{},profile=geometry();
+    const prefs=layoutPreferences(entry.state?.preferences??{},matchMedia('(max-width:760px)').matches);
+    const profile=geometry(prefs);
+    await prepareFont(fontScope,prefs.font);
+    if(cancelled())return;
     const signature=textIndexSignature(textIndexSource(entry.version.id,entry.version.format,entry.book.title,
-     content.reflowRevision??0,content.sections.length,content.version.text_pages??0),profile.width,profile.height,prefs);
+     content.reflowRevision??0,content.sections.length,content.version.text_pages??0),profile.width,profile.height,prefs,profile.columns);
     if((await getTextIndices(entry.key)).some(item=>item.signature===signature)){
      report(entry.key,100,'ready');settled.add(entry.key);continue;
     }
@@ -77,11 +93,12 @@ async function prepare(){
     for(const [name,value] of Object.entries(textIndexStyles(prefs)))host.style.setProperty(name,value);
     const article=document.createElement('article');
     article.className='reading-text text-page-content text-page-measure'+(entry.version.format==='pdf'?' pdf-continuous':'');
+    Object.assign(article.dataset,pageFlow(profile.width,profile.height,prefs,profile.columns));
     host.append(article);document.body.append(host);
     const pages=[],marks=new Map();
     let cursor={block:0,offset:0};
     while(!cancelled()){
-     const sample=measureTextWindow(article,blocks,marks,cursor,profile.width,8000);
+     const sample=measureReaderWindow(article,blocks,marks,cursor,profile.width,profile.columns,8000);
      pages.push(...sample.sealed);cursor=sample.next;
      if(sample.eof){
       await saveTextIndex(entry.key,signature,pages);

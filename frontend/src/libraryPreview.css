@@ -1,0 +1,73 @@
+/* Real book content stays read-only while the draft is open. */
+html:not([data-desktop]) .desk-fine{padding-block:18px;border-top:1px solid #e1e8f1}
+html:not([data-desktop]) .desk-fine h3{margin:0 0 12px;font-size:16px}
+html:not([data-desktop]) .desk-fine>div{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+html:not([data-desktop]) .desk-fine button{
+ display:grid;grid-template-columns:34px minmax(0,1fr) 16px;align-items:center;text-align:left;gap:12px;
+ min-width:0;padding:14px;border:1px solid #dfe7ef;border-radius:12px;white-space:normal;
+ font:inherit;font-size:15px;background:#fff;color:#203856;cursor:pointer}
+html:not([data-desktop]) .desk-fine button svg:first-child{width:34px;height:34px;padding:8px;color:#2459bf;background:#eaf1ff;border-radius:9px}
+html:not([data-desktop]) .desk-fine button:nth-child(2) svg:first-child{color:#087564;background:#e1f6f1}
+html:not([data-desktop]) .desk-fine button:nth-child(3) svg:first-child{color:#a75316;background:#fff1df}
+html:not([data-desktop]) .desk-fine button:nth-child(4) svg:first-child{color:#6c4faf;background:#f1edfc}
+html:not([data-desktop]) .desk-fine button svg:last-child{color:#69809a}
+html:not([data-desktop]) .desk-fine button small{display:block;color:#546a84;font-size:13px;font-weight:400;line-height:1.55;margin-top:3px}
+html:not([data-desktop]) .desk-fine button:hover{border-color:#9bb8ed;background:#f7faff}
+#interface-settings .desk-fine{margin-top:16px;padding-bottom:4px}
+@media(min-width:365px) and (max-width:760px){
+ html:not([data-desktop]) .ui-settings .ui-mode{grid-template-columns:repeat(2,minmax(0,1fr))}
+ html:not([data-desktop]) .ui-mode button small{grid-column:1/-1}
+}
+#interface-settings .ui-mode button{padding:10px;gap:5px;min-height:72px}
+#interface-settings .ui-mode button b{font-size:14px}
+#interface-settings .ui-mode button svg{width:17px}
+#interface-settings .ui-settings small{font-size:12px}
+#interface-settings .ui-edit{font-weight:600;min-height:48px}
+#interface-settings .ui-edit small{margin-left:auto;font-weight:400;color:#3a639f}
+#interface-settings .ui-edit svg:last-child{margin-left:0}
+#interface-settings .ui-sync{padding-top:10px}
+html:not([data-desktop]) dialog.desk-preview[open]{
+ --desk-line:#dde6f1;--desk-accent:#2155b7;--desk-label:#162f50;
+ display:flex;flex-direction:column;overflow:hidden;padding:0;
+ width:min(1160px,96vw);max-width:96vw;height:94vh;height:94dvh;max-height:94dvh;
+ margin:auto;background:white;color:#162f50;border:1px solid #dee5ee;border-radius:18px;box-shadow:0 20px 70px #11284b30}
+.desk-preview::backdrop{background:#13263e66}
+html:not([data-desktop]) .desk-preview>header,html:not([data-desktop]) .desk-preview>footer{
+ display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0;padding:12px 22px;flex:none}
+html:not([data-desktop]) .desk-preview>header h2{font-size:19px;margin:0}
+html:not([data-desktop]) .desk-preview-choices{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));padding:0 22px;gap:8px;flex:none;border:none}
+html:not([data-desktop]) .desk-preview-choices button{
+ display:flex;justify-content:center;align-items:center;gap:7px;min-height:43px;padding:6px;border-radius:10px;
+ background:#f4f7fb;border:1px solid #e3eaf2;font-size:14px;font-weight:550;color:#405976;cursor:pointer}
+html:not([data-desktop]) .desk-preview-choices button[aria-pressed=true]{background:#e8f1ff;border-color:#6292dd;color:#144fae;font-weight:650}
+html:not([data-desktop]) .desk-preview>p{padding:8px 22px 12px;font-size:13px;margin:0;color:#516986;flex:none}
+html:not([data-desktop]) .desk-preview>p[role=alert]{color:#a32837}
+html:not([data-desktop]) .desk-preview-scroll{overflow:auto;overscroll-behavior:contain;min-height:0;flex:1;border-top:1px solid var(--desk-line)}
+html:not([data-desktop]) .desk-preview-scroll .desk-preview-shell{display:block;min-height:0;padding:10px 22px 20px}
+html:not([data-desktop]) .desk-preview-shell .main-content,
+html:not([data-desktop]) .desk-preview-shell .page.library{margin:0;min-height:0;padding:0;max-width:none;width:100%}
+.desk-preview-shell [inert]{pointer-events:none;user-select:none}
+.desk-preview-shell .home-switch{position:static}
+html:not([data-desktop]) .desk-preview>footer{justify-content:flex-end;border-top:1px solid var(--desk-line);background:#fff}
+html:not([data-desktop]) .desk-preview>footer small{color:#5d7087;font-size:13px;margin-right:auto}
+html:not([data-desktop]) .desk-preview>footer button{min-height:42px;padding-inline:20px}
+body:has(.desk-preview[open]){overflow:hidden}
+@media(max-width:760px){
+ html:not([data-desktop]) .desk-fine>div{grid-template-columns:minmax(0,1fr);gap:0}
+ html:not([data-desktop]) .desk-fine button{border:0;border-bottom:1px solid #e6ecf5;border-radius:0;padding:12px 2px}
+ html:not([data-desktop]) .desk-fine button:last-child{border-bottom:0}
+ html:not([data-desktop]) .desk-fine button small{font-size:12px;margin:0}
+ html:not([data-desktop]) dialog.desk-preview[open]{inset:0;width:100%;max-width:100%;height:100vh;height:100dvh;max-height:100dvh;border:0;border-radius:0}
+ html:not([data-desktop]) .desk-preview>header{padding:calc(6px + env(safe-area-inset-top)) 14px 6px}
+ html:not([data-desktop]) .desk-preview-choices{padding:0 12px;gap:5px}
+ html:not([data-desktop]) .desk-preview-choices button{font-size:13px;flex-direction:column;gap:3px;white-space:nowrap;min-width:0;padding:7px 0}
+ html:not([data-desktop]) .desk-preview>p{padding:6px 14px 8px;font-size:12px}
+ html:not([data-desktop]) .desk-preview-scroll .desk-preview-shell{padding:4px 14px 16px}
+ html:not([data-desktop]) .desk-preview>footer{padding:10px 14px calc(10px + env(safe-area-inset-bottom))}
+ html:not([data-desktop]) .desk-preview>footer small{display:none}
+ html:not([data-desktop]) .desk-preview>footer button{flex:1;min-height:44px}
+}
+@media(max-height:500px){
+ html:not([data-desktop]) .desk-preview>p.preview-hint,html:not([data-desktop]) .desk-preview-choices svg{display:none}
+ html:not([data-desktop]) .desk-preview>header,html:not([data-desktop]) .desk-preview>footer{padding-block:4px}
+}

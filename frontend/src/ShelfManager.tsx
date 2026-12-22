@@ -1,3 +1,4 @@
+import {ToolbarSearch} from './DesktopBar';
 import {useMenuDismiss} from './useMenuDismiss';
 import SmartShelves from './SmartShelves';
 import {useEffect,useRef,useState,type PointerEvent as ReactPointerEvent} from 'react';
@@ -114,7 +115,7 @@ export default function ShelfManager({shelves,count,onCreate,onRefresh,onChange}
    <div className="collection-heading-actions"><button className="primary" onClick={onCreate} disabled={pending||!!dragging}><Plus size={17} aria-hidden="true"/>新建书单</button></div></div>
   {shelves.length===0?<Empty title="用书单安排阅读顺序"><p>例如创建“理财入门”，把想读的书按顺序加入。</p></Empty>:<>
    <div className="collection-controls shelf-directory-controls">
-    <label className="collection-search shelf-directory-search"><Search size={16} aria-hidden="true"/><input type="search" aria-label="搜索书单" placeholder="搜索书单名称" value={query} disabled={!!dragging} onChange={event=>{setQuery(event.target.value);setMenu(null);}}/></label>
+    <ToolbarSearch><label className="collection-search shelf-directory-search"><Search size={16} aria-hidden="true"/><input type="search" aria-label="搜索书单" placeholder="搜索书单名称" value={query} disabled={!!dragging} onChange={event=>{setQuery(event.target.value);setMenu(null);}}/></label></ToolbarSearch>
     <p className="muted shelf-help" id="shelf-help">{needle?'找到 '+visible.length+' 份书单':'拖动手柄调整书单顺序；更多操作中可重命名或移除书单。'}</p>
    </div>
    <ul className="shelf-list" ref={list} aria-label="书单排序" aria-describedby="shelf-help" aria-busy={pending}>

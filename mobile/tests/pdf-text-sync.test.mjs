@@ -33,3 +33,21 @@ test('a late local OCR result cannot overwrite text already delivered by NAS',()
  assert.equal(late.item.content.sections[0].text,'NAS scan text');
  assert.equal(late.item.content.reflowRevision,1);
 });
+
+test('NAS PDF layout is bound to the exact page text and updates stale indices only once',async()=>{
+ const text='原有的段落与标点。';
+ const structure=[{paragraph:0,pdfBox:[.1,.4,.7,.02],firstIndent:2}];
+ let item={content:{version:{},sections:[{text:'',pdfTextState:'pending'}]}};
+ const result=await exchangePdfPages({binding:{},read:async()=>item,merge:async pages=>{
+  const out=applyPdfPages(item,pages);item=out.item;return out.changed;
+ },request:async()=>({version:'v',available:[1],texts:[{page:1,text,structure}]})});
+ assert.equal(result.pulled,1);
+ assert.deepEqual(item.content.sections[0].structure,structure);
+ const stale={content:{version:{},sections:[{text,pdfTextState:'native'}]},ocrAttempted:[1]};
+ const enrich={page:1,state:'native',text,structure};
+ const repaired=applyPdfPages(stale,[enrich]);
+ assert.equal(repaired.item.content.reflowRevision,1);
+ assert.deepEqual(repaired.changed,[1]);
+ assert.equal(applyPdfPages(repaired.item,[enrich]).updated,false);
+ assert.equal(applyPdfPages(stale,[{...enrich,text:'另一份正文',state:'nas'}]).updated,false);
+});

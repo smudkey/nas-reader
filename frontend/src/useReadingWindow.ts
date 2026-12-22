@@ -1,5 +1,6 @@
 import {useEffect,useRef,useState,type Dispatch,type SetStateAction,type RefObject} from 'react';
 import {api,notify,type Content} from './api';
+import {readingChunk} from './readerParts';
 import {completeWindow,neighborhood,pageForAnchor,type ChapterCache,type ReadingMap,type SourceAnchor} from './contentWindow';
 import type {TextPagesHandle,TextLocation} from './TextPages';
 
@@ -44,15 +45,17 @@ export function useReadingWindow({content,setContent,section,text,originalPdf,di
  useEffect(()=>{
   if(!content||!demand||offline||error)return;
   let live=true;
+  const request=new AbortController();
+  const fetchChunk=(path:string)=>readingChunk(path,request.signal);
   const timer=setTimeout(()=>{
-   const task=needFull?completeWindow(content,path=>api(path),()=>live):
-    neighborhood(content,wanted,path=>api(path),backward,content.version.format==='pdf'?undefined:cache.current,span);
+   const task=needFull?completeWindow(content,fetchChunk,()=>live):
+    neighborhood(content,wanted,fetchChunk,backward,content.version.format==='pdf'?undefined:cache.current,span);
    void task.then(next=>{
     if(!live)return;
     setContent(previous=>previous===content?next:previous);
    }).catch(e=>{if(live)setError(e.message||'无法载入目标章节');});
   },outside||destination?0:120);
-  return()=>{live=false;clearTimeout(timer);};
+  return()=>{live=false;clearTimeout(timer);request.abort();};
  },[content,demand,needFull,offline,wanted,backward,span,outside,destination,retry,error,setContent]);
  useEffect(()=>{
   if(!text||!content||!destination||editing||error||needFull)return;

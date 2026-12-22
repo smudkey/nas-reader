@@ -22,7 +22,7 @@
 .notebook-hits>a:hover{background:var(--surface)}
 .notebook-hits>a>span:first-child{flex:none}
 .notebook-hits .notebook-excerpt{margin:0}
-.notebook .notebook-detail blockquote{border-left:3px solid #1d7872;background:#f0f7f6;padding:15px 18px;line-height:1.9;font-family:"Songti SC",SimSun,serif;font-size:17px}
+.notebook .notebook-detail blockquote{border-left:3px solid #1d7872;background:#f0f7f6;padding:15px 18px;line-height:1.9;font-family:serif;font-size:17px}
 @media(max-width:550px){.notebook-hits{margin-left:8px}.notebook .notebook-tools{gap:7px}.notebook .notebook-tools select{max-width:120px;padding-inline:8px}}
 .notebook-back{display:inline-flex;align-items:center;gap:7px;min-height:44px;color:var(--primary);margin:0 0 8px;font-size:14px;font-weight:650}
 .notebook-status{display:grid;justify-items:center;gap:8px;text-align:center;padding:35px 10px;color:var(--muted)}.notebook-status p{margin:0;font-size:14px}

@@ -1,6 +1,8 @@
+import {readingContent,originalUrl} from './offline-content.mjs';
 import {Capacitor,registerPlugin} from '@capacitor/core';
-import {partition,allBooks,librarySnapshot,getState,getContent,getOriginal,getOcrState,storePdfPageResults,mirroredPdfPage,updateState,saveDownload,discardDownload,getLocalData,updateLocalData,patchBookMetadata} from './offline-db.mjs';
+import {partition,allBooks,librarySnapshot,getState,getOriginal,getOcrState,storePdfPageResults,mirroredPdfPage,updateState,saveDownload,discardDownload,getLocalData,updateLocalData,patchBookMetadata} from './offline-db.mjs';
 import {undoHighlight,newReadingState,editProgress,beginProgress,applyProgress,clearMatchingProgressConflict,reconcileRemoteProgress,hasChanges,editNote,visibleNotes,applyNote,downloadedFor} from './offline-state.mjs';
+import {bindingOf,catalogByHash,fileHash,needsRecovery,reconnectState} from './library-recovery.mjs';
 import {deviceChange,deviceKey} from './device-reading.mjs';
 import {recordLocal} from './local-collection.mjs';
 import {projectShelves,shelfCacheKey,queueShelfMembership,removeShelfMembership} from './nas-shelves.mjs';
@@ -292,10 +294,11 @@ export async function catalog(limit=Infinity){
   total=result.total??books.size;
   if(!paged||page*size>=Math.min(total,limit)||!result.books.length)break;
  }
- const recent=books.size<total&&limit!==Infinity?
+ const board=capabilities?.includes('reading-home')&&limit!==Infinity?await request('/api/catalog/summary'):null;
+ const recent=board?board.recent.map(cleanCard):books.size<total&&limit!==Infinity?
   (await request('/api/catalog/page?page=1&size=3&scope=reading')).books.map(cleanCard):[];
  if(origin!==await profile()||(await identity()).library!==library)throw new Error('书库地址已变化，请重新载入。');
- return {origin,library,capabilities,books:[...books.values()],recent,total,page:Math.ceil(books.size/24)};
+ return {origin,library,capabilities,board,books:[...books.values()],recent,total,page:Math.ceil(books.size/24)};
 }
 export async function nasWishlist(source,command){
  if(!source?.capabilities?.includes('wishlist'))throw new Error('请先升级 NAS 书库，或在本机模式使用手机心愿单。');
@@ -331,10 +334,11 @@ export async function downloadBook(book,version,source){
   if(source.origin!==await profile()||source.library!==(await identity()).library)throw new Error('书库已切换，请重新下载。');
   const clean=stripPath({...version,hash:content.version.hash??version.hash});
   const sections=version.format==='pdf'?content.sections.map(section=>({...section,
-   pdfTextState:reusablePdfText(section.text)?'nas':'pending'})):content.sections;
+   pdfTextState:reusablePdfText(section.text)?'nas':!section.text.trim()&&section.structure?.[0]?.pdfLeaf==='blank'?'blank':'pending'})):content.sections;
   await saveDownload({key,origin:source.origin,library:source.library,version:clean,book:{...book,versions:[clean]},
    textBytes:file?undefined:new Blob(sections.map(section=>section.text||'')).size,
-   content:{...content,sections,version:saved?.local?saved.version:stripPath(content.version),layout_pending:false},file,
+   content:{...content,sections,version:saved?.local?saved.version:stripPath(content.version),layout_pending:false,
+    epubImagesIndexed:version.format==='epub'&&sections.some(row=>row.structure?.some(h=>h.imagesBefore||h.imagesAfter))},file,
    hash:content.version.hash??version.hash},newReadingState(remote,remote.bookPreferences??preferences));
  } catch(error) {
   if(file?.key)await native.removeOffline({key:file.key}).catch(()=>{});
@@ -346,7 +350,7 @@ export async function removeBook(entry,erase=false){
  if(entry.file?.key)await native.removeOffline({key:entry.file.key});
  pdfChecked.delete(entry.key);pdfDirty.delete(entry.key);
 }
-export const originalUrl=entry=>entry.file?.uri?Capacitor.convertFileSrc(entry.file.uri):undefined;
+export {originalUrl};
 export async function resolveProgress(key,revision,phone){
  let resolved=false;
  await updateState(key,state=>{
@@ -364,14 +368,19 @@ export function readerTransport(entry){
    await recordLocal(entry,body);window.dispatchEvent(new Event('offline-activity'));return {};
   }
   if(path==='/versions/'+entry.version.id+'/content?structure=true'&&method==='GET'){
-   const content=await getContent(entry.key);
+   const content=await readingContent(entry);
    if(!content)throw new Error('此书的本机正文文件缺失，请重新下载。');
    return content;
   }
   if(path==='/progress/'+entry.version.id){
    if(method==='GET')return (await getState(entry.key)).position;
    if(method==='PUT'){
-    const state=await updateState(entry.key,current=>editProgress(current,body,uuid()));
+    const state=await updateState(entry.key,current=>{
+     const next=editProgress(current,body,uuid());
+     if(!body.completed||current.status==='finished')return next;
+     const date=new Intl.DateTimeFormat('sv-SE').format(new Date());
+     return {...next,completedDays:[...new Set([...(current.completedDays??[]),date])]};
+    });
     if(body.restart||body.completed)changed();
     return state.position;
    }
@@ -386,7 +395,7 @@ export function readerTransport(entry){
    const {kind,quote,note,page,anchor}=body;
    const important=body.important===true;
    const value={kind,quote,note,page,anchor,...(important?{important}:{})};
-   const local={...value,id:operation,book_id:entry.book.id,version_id:entry.version.id,updated,color:'yellow',important,revision:1};
+   const local={...value,id:operation,book_id:entry.book.id,version_id:entry.version.id,created:updated,updated,color:'yellow',important,revision:1};
    await updateState(entry.key,state=>({...state,notes:[{id:operation,value,note:local},...state.notes]}));
    changed();
    return local;
@@ -413,7 +422,7 @@ export function readerTransport(entry){
  };
 }
 
-const sourceFor=entry=>entry.state?.syncTarget??{origin:entry.origin,library:entry.library,version:entry.version.id,book:entry.book.id};
+const sourceFor=entry=>bindingOf(entry)??{};
 const bookOrigin=entry=>entry.local&&!entry.state?.syncTarget?entry.state?.importTarget?.origin:sourceFor(entry).origin;
 const allowedPdf=(entry,origin)=>entry.version.format==='pdf'&&(!bookOrigin(entry)||bookOrigin(entry)===origin);
 export const dirtyPdfText=key=>pdfDirty.add(key);
@@ -432,7 +441,7 @@ async function exchangePdfBook(entry,origin,info,preferred,upload){
  }
  const state=await getState(entry.key);
  if(!state)return;
- const source=entry.local?state.syncTarget:sourceFor(entry),pair=source??state.importTarget;
+ const source=state.syncTarget??(entry.local?null:sourceFor(entry)),pair=source??state.importTarget;
  if(pair?.origin&&pair.origin!==origin||pair?.library&&pair.library!==info.library||upload&&!source)return;
  const existing=pdfTasks.get(entry.key);
  if(existing){
@@ -564,15 +573,22 @@ async function syncImport(entry,origin,info){
  });
  if(paired.importTarget?.origin!==origin||paired.importTarget?.library!==info.library)
   throw new Error('当前 NAS 与图书已绑定的书库不同。');
- const metadata={library:info.library,digest:entry.hash,filename:entry.version.filename,size:blob.size};
+ const result=await transferOriginal(entry,blob,origin,info);
+ await updateState(entry.key,state=>({...state,syncTarget:result.source}));
+ return result;
+}
+async function transferOriginal(entry,blob,origin,info,progress=()=>{}){
+ if(!info.capabilities?.includes('book-import'))throw new Error('当前账号或 NAS 版本不支持上传。');
+ const metadata={library:info.library,digest:fileHash(entry),filename:entry.version.filename,size:blob.size};
  const post=async(action,other={})=>{
-  if(await profile()!==origin)throw new Error('书库地址已切换，上传已暂停。');
+  if(await importOrigin()!==origin)throw new Error('书库地址已切换，上传已暂停。');
   return request('/api/mobile/import',{...metadata,action,...other});
  };
  let result=await post('start');
  while(result.outcome==='pending'){
   const offset=result.offset;
   if(!Number.isInteger(offset)||offset<0||offset>blob.size)throw new Error('NAS 返回的上传位置无效。');
+  progress(offset/blob.size);
   if(offset===blob.size){result=await post('finish');break;}
   const data=base64(new Uint8Array(await blob.slice(offset,offset+segmentSize).arrayBuffer()));
   result=await post('chunk',{offset,data});
@@ -581,8 +597,72 @@ async function syncImport(entry,origin,info){
  if(!['existing','added'].includes(result.outcome)||!id(result.version)||!id(result.book))
   throw new Error('NAS 尚未确认入库，稍后重试。');
  const source={origin,library:info.library,version:result.version,book:result.book};
- await updateState(entry.key,state=>({...state,syncTarget:source}));
  return {source,added:result.outcome==='added'};
+}
+
+export async function recoveryDestination(){
+ const p=await native.getProfile(),origin=storageKey(p);
+ if(!origin||p.temporary)throw new Error('请先通过家庭局域网、Tailscale 或 HTTPS 登录 NAS。');
+ const info=await identity();
+ if(info.role==='reader'||partition)throw new Error('请使用管理员账号恢复同步。');
+ if(await importOrigin()!==origin)throw new Error('连接已切换，请重新确认。');
+ return {origin,library:info.library,username:info.username??'admin',capabilities:info.capabilities};
+}
+
+export function recoverBooks(keys,destination,activeReader,report){
+ return writeCatalog(async()=>{
+  const {origin,library,username}=destination;
+  const verify=async()=>{
+   const current=await recoveryDestination();
+   if(current.origin!==origin||current.library!==library||current.username!==username)
+    throw new Error('书库或账号已切换，请重新确认。');
+   return current;
+  };
+  const info=await verify();
+  const entries=new Map((await cachedBooks()).map(entry=>[entry.key,entry]));
+  const results={added:0,linked:0,errors:[],shelves:0,conflicts:0};
+  let index;
+  for(const key of new Set(keys)){
+   const entry=entries.get(key);
+   const reportBook=(step,ratio)=>report({step,ratio,title:entry?.book.title,index:results.added+results.linked+results.errors.length+1,total:keys.length});
+   try{
+    if(!entry)throw new Error('本机图书不存在。');
+    if(!mayCompareProgress(key,activeReader))throw new Error('请先退出阅读。');
+    reportBook('正在核对原件');
+    const blob=entry.local&&!entry.released?await getOriginal(key):null;
+    let source,added=false;
+    if(blob){
+     ({source,added}=await transferOriginal(entry,blob,origin,info,ratio=>reportBook('正在上传',ratio)));
+    }else{
+     if(!index){
+      const current=await catalog();
+      if(current.origin!==origin||current.library!==library)throw new Error('书库已切换，请重新确认。');
+      index=catalogByHash(current.books);
+     }
+     const match=index.get(fileHash(entry));
+     if(!match)throw new Error('本机无可上传的原件，请在 NAS 重新导入相同文件后再关联。');
+     source={origin,library,...match};
+    }
+    const remote=await request('/api/mobile/state/'+source.version);
+    await verify();
+    const state=await updateState(key,current=>{
+     if(!mayCompareProgress(key,activeReader))throw new Error('请先退出阅读。');
+     return reconnectState(entry,current,source,remote,uuid);
+    });
+    if(state.unlinkedShelves?.length)results.shelves++;
+    reportBook('正在同步阅读记录');
+    await syncBook({...entry,state},source,true,info.capabilities?.includes('note-edits'),activeReader,false,info.capabilities?.includes('pdf-view'));
+    const saved=await getState(key);
+    if(saved.conflict)results.conflicts++;
+    if(saved.notes.length||saved.sending||saved.draft&&!saved.conflict)throw new Error('图书已关联，仍有记录待同步。');
+    if(added)results.added++;else results.linked++;
+   }catch(error){
+    results.errors.push({key,title:entry?.book.title??'图书',message:error.message||'连接失败'});
+    if(['401','network','tls'].includes(String(error.code)))break;
+   }
+  }
+  return results;
+ });
 }
 
 async function synchronize(pull,activeReader,exitedKey){
@@ -626,7 +706,12 @@ async function synchronize(pull,activeReader,exitedKey){
     await updateState(book.key,state=>removeShelfMembership(state,target));
     shelfChanges++;
    }
-   const result=await syncBook(book,source,pull||!!imported,info.capabilities?.includes('note-edits')===true,activeReader,book.key===exitedKey,info.capabilities?.includes('pdf-view'));
+   const result=await syncBook(book,source,pull||!!imported,info.capabilities?.includes('note-edits')===true,activeReader,book.key===exitedKey,info.capabilities?.includes('pdf-view'))
+    .catch(async error=>{
+     if(String(error.code)==='404')await updateState(book.key,state=>({...state,missingVersion:source.version}));
+     throw error;
+    });
+   if(book.state.missingVersion)await updateState(book.key,state=>({...state,missingVersion:null}));
    copied+=result.copied;unsupported||=result.unsupported;}
   catch(error){problem=error;if(['401','network','tls'].includes(String(error.code)))break;}
  }
@@ -636,18 +721,20 @@ async function synchronize(pull,activeReader,exitedKey){
  }catch(error){shelfProblem=error;}
  refreshPdfText(pdfBooks,origin,info);
  const catalogChanged=!!(added||existing||matched.some(book=>hasChanges(book.state)));
- if(problem||shelfProblem)return {catalogChanged,message:(problem?'部分记录暂未同步：':'NAS 书单暂未更新：')+((problem??shelfProblem).message||'连接失败'),
+ if(problem||shelfProblem)return {source:{origin,library:info.library},catalogChanged,message:(problem?'部分记录暂未同步：':'NAS 书单暂未更新：')+((problem??shelfProblem).message||'连接失败'),
   reachable:!['network','tls','401'].includes(String((problem??shelfProblem).code))};
  const states=await Promise.all(matched.map(book=>getState(book.key)));
  const messages=[];
- if(pull&&candidate.length&&!matched.length&&info.role!=='reader')messages.push('其他 NAS 的待同步记录仍保存在本机。');
+ const stale=info.role!=='reader'&&books.some(book=>needsRecovery(book,{origin,library:info.library}));
+ if(stale&&pull)messages.push('有图书需要重新关联，请在书库中确认恢复同步。');
+ else if(pull&&candidate.length&&!matched.length&&info.role!=='reader')messages.push('其他 NAS 的待同步记录仍保存在本机。');
  if(importUpgrade)messages.push('请升级 NAS 以同步手机导入的书；本机图书仍可正常阅读。');
  if(unsupported)messages.push('请升级 NAS 以同步已编辑的笔记；编辑仍保存在本机。');
  if(copied)messages.push(`${copied} 条笔记存在不同版本，已将手机编辑保存为副本。`);
  if(!messages.length&&states.some(state=>!state?.conflict&&hasChanges(state)))messages.push('仍有记录待同步，稍后会继续。');
  const success=shelfChanges?`已将 ${shelfChanges} 项书目同步到 NAS 书单。`:added||existing?`已同步 NAS：新增 ${added} 本，跳过相同原件 ${existing} 本。`:
   pull||matched.length?'已与 NAS 同步。':'';
- return {catalogChanged,message:messages.join(' '),success:states.some(state=>state?.conflict)?'':success,reachable:true};
+ return {source:{origin,library:info.library},catalogChanged,message:messages.join(' '),success:stale||states.some(state=>state?.conflict)?'':success,reachable:true};
 }
 export function syncOffline(pull=false,activeReader=()=>'',exitedKey=''){
  const current=typeof activeReader==='function'?activeReader:()=>activeReader;

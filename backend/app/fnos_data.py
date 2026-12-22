@@ -35,16 +35,22 @@ def checked_root(root, names):
 def repair(root, uid, gid):
     if uid<=0 or gid<0:
         raise ValueError('应用权限修复必须使用非 root 应用用户')
-    with checked_root(root,SQLITE_FILES) as directory, ExitStack() as opened:
+    with checked_root(root,SQLITE_FILES+DATA_DIRS) as directory, ExitStack() as opened:
         targets = []
-        for name in SQLITE_FILES:
+        # A reinstall can assign a different app UID. A writable database
+        # alone does not allow moving completed phone uploads into uploads/.
+        # Only pin the three managed directories; never walk users' files.
+        for name in SQLITE_FILES+DATA_DIRS:
+            flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+            if name in DATA_DIRS:
+                flags |= os.O_DIRECTORY
             try:
-                fd = os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=directory)
+                fd = os.open(name,flags,dir_fd=directory)
             except FileNotFoundError:
                 continue
             opened.callback(os.close,fd)
             info = os.fstat(fd)
-            if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1:
+            if name in SQLITE_FILES and (not stat.S_ISREG(info.st_mode) or info.st_nlink!=1):
                 raise ValueError('数据库项不是单独的普通文件，未更改权限')
             targets.append((fd,info))
         # Pin the file descriptors before adjusting ownership. A symlink or
@@ -53,7 +59,7 @@ def repair(root, uid, gid):
             if (info.st_uid,info.st_gid)!=(uid,gid):
                 os.fchown(fd,uid,gid)
             current=stat.S_IMODE(os.fstat(fd).st_mode)
-            required=0o700 if fd==directory else 0o600
+            required=0o700 if stat.S_ISDIR(info.st_mode) else 0o600
             if current & required != required:
                 os.fchmod(fd,current|required)
 

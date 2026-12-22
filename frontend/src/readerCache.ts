@@ -29,5 +29,9 @@ export function windowSignature(content:Content){
   const value=(row.fenceStart??'')+row.text+'\0'+JSON.stringify(row.structure??[]);
   for(let i=0;i<value.length;i++)h=Math.imul(h^value.charCodeAt(i),16777619);
  }
+ if(content.typography){
+  const stats=JSON.stringify(content.typography);
+  for(let i=0;i<stats.length;i++)h=Math.imul(h^stats.charCodeAt(i),16777619);
+ }
  return [windowStart??0,windowEnd??sections.length,h].join(':');
 }

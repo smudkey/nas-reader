@@ -59,6 +59,8 @@ def fill_missing_pages(d, version, changes):
         d.execute("""UPDATE versions SET text_pages=(SELECT count(*) FROM pages
             WHERE version_id=? AND length(trim(text, char(9)||char(10)||char(13)||' '))>0) WHERE id=?""", (version, version))
         d.execute("DELETE FROM layouts WHERE version_id=?", (version,))
+        from .auto_topic import consider_pdf_text
+        consider_pdf_text(d, version)
     return written
 
 
@@ -73,6 +75,31 @@ def missing_page_ranges(rows, first, last):
         else:
             ranges.append([page, page])
     return ranges
+
+
+def attach_cached_structure(db, version, rows):
+    """Include cached layout for this batch only, without queuing a scan."""
+    if not rows:
+        return
+    from .structure import layout_source_key
+    paths = [f'$.sections."{row["page"] - 1}"' for row in rows]
+    # One JSON extraction for at most 16 pages. Do not deserialize the
+    # entire layout in Python for each batch of a large offline download.
+    placeholders = ",".join("?" for _ in paths)
+    expression = f"json_extract(value,{placeholders})"
+    if len(paths) == 1:  # SQLite wraps multiple paths in a JSON array.
+        expression = f"json_array({expression})"
+    layout = db.execute(
+        f"SELECT {expression} FROM layouts "
+        "WHERE version_id=? AND source_hash=? AND json_valid(value)",
+        (*paths, version["id"], layout_source_key(version)),
+    ).fetchone()
+    if not layout or not layout[0]:
+        return
+    values = json.loads(layout[0])
+    for row, hints in zip(rows, values):
+        if isinstance(hints, list) and hints and all(isinstance(h, dict) for h in hints):
+            row["structure"] = hints
 
 
 def handler(store, library, roots):
@@ -116,12 +143,14 @@ def handler(store, library, roots):
             args = (vid, *(page-1 for page in body.want))
         available = []
         with store.db() as d:
+            d.execute("BEGIN")
             for row in d.execute(query + " ORDER BY n", args):
                 page = row["n"]+1
                 if 1 <= page <= body.page_count and reusable_text(row["text"]):
                     available.append(page)
                     if page in allowed:
                         texts[page] = row["text"]
-        return {"version": vid, "available": available, "texts":
-                [{"page": page, "text": texts[page]} for page in dict.fromkeys(body.want) if page in texts]}
+            rows = [{"page": page, "text": texts[page]} for page in dict.fromkeys(body.want) if page in texts]
+            attach_cached_structure(d, version, rows)
+        return {"version": vid, "available": available, "texts": rows}
     return exchange

@@ -2,11 +2,12 @@ import {useEffect,useState} from 'react';
 import {CalendarClock,Image,ScanText,FolderSearch} from 'lucide-react';
 import {api,notify} from './api';
 import {Dialog} from './components';
+import {PolicyTool,type Policy} from './BackgroundPolicy';
 
 type Option='daily'|'reading_first'|'full'|'covers';
-type Preferences={daily:string|null;reading_first:boolean};
+type Preferences=Policy&{daily:string|null;reading_first:boolean};
 type Folder={name:string;id:string;display_path:string;available:boolean};
-type Props={directory:string|null;onStart:(id:string)=>void};
+type Props={refresh:()=>void;directory:string|null;onStart:(id:string)=>void};
 const options=[
  {key:'daily',icon:CalendarClock,title:'定时扫描',action:'调整计划'},
  {key:'covers',icon:Image,title:'补齐缺失封面',action:'开始补齐'},
@@ -14,7 +15,7 @@ const options=[
  {key:'full',icon:FolderSearch,title:'完整校验',action:'开始校验'},
 ] as const;
 
-export default function MaintenanceTools({directory,onStart}:Props){
+export default function MaintenanceTools({directory,onStart,refresh}:Props){
  const [prefs,setPrefs]=useState<Preferences>();
  const [mode,setMode]=useState<Option|undefined>(directory?'full':undefined);
  const [time,setTime]=useState('03:00'),[enabled,setEnabled]=useState(false);
@@ -62,6 +63,7 @@ export default function MaintenanceTools({directory,onStart}:Props){
  }
  return <>
   {loadError&&<p role="alert">{loadError} <button onClick={()=>setReload(n=>n+1)}>重新加载</button></p>}
+  {!loadError&&<PolicyTool prefs={prefs} onSaved={p=>{setPrefs(p);refresh();}}/>}
   {options.map(({key,icon:Icon,title,action})=><div key={key} className="tool-entry">
    <span className="task-symbol" data-icon={key}><Icon size={21}/></span>
    <strong>{title}</strong><p>{loadError&&(key==='daily'||key==='reading_first')?'设置暂不可用':descriptions[key]}</p>

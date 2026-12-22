@@ -1,3 +1,5 @@
+import {desktop} from './desktop';
+import {ToolbarSearch} from './DesktopBar';
 import {useEffect,useState,type ReactNode} from 'react';
 import {ArrowLeft,BookOpen,ChevronRight,Search,Shuffle} from 'lucide-react';
 import {api,notify,saveFile,type Note} from './api';
@@ -89,7 +91,7 @@ export function NotebookWorkspace({load=browseNotes,hash,actions,revision=0,phon
   {showList&&<><div className="notebook-heading"><div><h2>{book?selected?.title||rows[0]?.title||'本书笔记':'笔记书目'}</h2>
    <p aria-live="polite">{list?.result?(book?'':list.result.books+' 本书 · ')+total+' 条记录':'正在读取笔记…'}</p></div></div>
    <div className="notebook-tools">
-    <label className="notebook-search"><Search size={17}/><input type="search" aria-label={book?'搜索本书笔记':'搜索书名、作者、原文或备注'} placeholder={book?'搜索本书笔记':'书名、作者、原文或 #标签'} maxLength={160} value={word} onChange={e=>setWord(e.target.value)}/></label>
+    <ToolbarSearch><label className="notebook-search"><Search size={17}/><input type="search" aria-label={book?'搜索本书笔记':'搜索书名、作者、原文或备注'} placeholder={book?'搜索本书笔记':'书名、作者、原文或 #标签'} maxLength={160} value={word} onChange={e=>setWord(e.target.value)}/></label></ToolbarSearch>
     <select aria-label="笔记类型" value={kind} onChange={e=>{location.hash=link({kind:e.target.value,page:'',note:''});}}>{kinds.map(([id,name])=><option key={id} value={id}>{name}</option>)}</select>
     <button disabled={!total} onClick={review}><Shuffle size={16}/>随机回顾</button>
     {!phone&&<select aria-label="导出笔记" disabled={exporting||!total} value="" onChange={e=>void download(e.target.value)}>
@@ -103,7 +105,7 @@ export function NotebookWorkspace({load=browseNotes,hash,actions,revision=0,phon
      <li key={n.book_id}><a className="notebook-row notebook-book-row" href={bookLink(n.book_id,[n.title,n.author].some(a=>a?.toLowerCase().includes(q.toLowerCase()))?'':q)}>
       <span className="notebook-icon"><BookOpen size={19}/></span><span><strong>{n.title}</strong><small>{[n.author,date(n.updated)].filter(Boolean).join(' · ')}</small><span className="notebook-excerpt">{n.excerpt||noteKind(n.kind)}</span></span>
       <span className="notebook-count">{n.amount} 条</span><ChevronRight size={17}/></a></li>)}
-   </ul>{list?.result&&!rows.length&&<p className="notebook-status">{q||kind!=='all'?'没有找到符合条件的笔记':'NAS 暂无笔记'}</p>}
+   </ul>{list?.result&&!rows.length&&<p className="notebook-status">{q||kind!=='all'?'没有找到符合条件的笔记':desktop?'本机暂无笔记':'NAS 暂无笔记'}</p>}
    {(pages>1||page>1)&&<div className="pro-pages"><button disabled={page<=1} onClick={()=>{location.hash=link({page:String(page-1),note:''});}}>上一页</button>{page} / {pages}<button disabled={page>=pages} onClick={()=>{location.hash=link({page:String(page+1),note:''});}}>下一页</button></div>}</div>}
    {selected?<article className="notebook-detail" data-color={selected.color} aria-label="笔记详情">
     <p className="notebook-book-label">{selected.title}</p><h2>笔记详情</h2>

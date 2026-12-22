@@ -12,15 +12,25 @@ export function applyPdfPages(item,results){
  if(!item?.content?.sections)return {item,changed:[],updated:false};
  const content=item.content,sections=[...content.sections],attempts=new Set(item.ocrAttempted??[]);
  const changed=[];let updated=false;
- for(const {page,text,state} of results){
+ for(const {page,text,state,structure} of results){
   if(!Number.isInteger(page)||page<1||typeof text!=='string')continue;
   const section=sections[page-1];
-  if(!section||state==='nas'&&(!usable({text})||usable(section))||state!=='nas'&&section.pdfTextState==='nas')continue;
-  if(text!==section.text)changed.push(page);
-  if(text===section.text&&state===section.pdfTextState&&attempts.has(page))continue;
+  if(!section)continue;
+  const same=text===section.text;
+  const hints=(state==='native'||state==='nas')&&Array.isArray(structure)&&structure.length?structure:undefined;
+  // A later extraction can supply the missing geometry without changing
+  // a single character. Invalidate the page index, not the reading anchors.
+  if(same&&hints&&!section.structure?.length&&section.pdfTextState===state){
+   sections[page-1]={...section,structure:hints};
+   changed.push(page);updated=true;attempts.add(page);
+   continue;
+  }
+  if(state==='nas'&&(!usable({text})||usable(section))||state!=='nas'&&section.pdfTextState==='nas')continue;
+  if(same&&state===section.pdfTextState&&attempts.has(page))continue;
+  if(!same||hints&&!section.structure?.length||!text&&state!==section.pdfTextState)changed.push(page);
   updated=true;attempts.add(page);
   sections[page-1]={...section,text,pdfTextState:state,pdfTextFallback:undefined,
-   ...(text!==section.text?{structure:undefined}:{})};
+   structure:same&&section.structure?.length?section.structure:hints};
  }
  if(!updated)return {item,changed,updated};
  const merged={...content,sections,reflowRevision:(content.reflowRevision??0)+Number(changed.length>0),

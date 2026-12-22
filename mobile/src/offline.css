@@ -296,3 +296,35 @@
  .offline-collection-panel .offline-member-tools{grid-column:4}
  .offline-collection-menu{grid-column:4}
 }
+
+.recovery-dialog{overflow-wrap:anywhere}
+.recovery-dialog :is(p,ul){margin:12px 0;line-height:1.55}
+.recovery-dialog ul{max-height:28vh;overflow:auto;padding-left:22px}
+.recovery-dialog progress,.recovery-dialog>button,.offline-info-dialog .recover-book{width:100%}
+.recovery-dialog>a,.offline-info-dialog .recover-book,.recovery-dialog>button{display:flex;justify-content:center;align-items:center;min-height:44px}
+.offline-info-dialog .recover-book{margin-block:10px;gap:8px;color:var(--primary)}
+
+/* Phone library: one search field and a single row of catalog actions. */
+.offline-shelf.library-home .offline-header{border:0}
+.offline-shelf .phone-clear{min-height:40px;padding-inline:0}
+.offline-collection[data-view=list] .offline-book-title .cover.small{justify-content:center;text-align:center;padding:6px}
+.offline-collection[data-view=list] .offline-book-title .cover.small strong{font-size:10px;overflow-wrap:anywhere}
+.offline-collection[data-view=list] .offline-book-title .cover.small::before{display:none}
+.library-home .offline-header .offline-product{background:#2158cb;color:white;border:0}
+.first-import{text-align:center;padding:clamp(34px,10vh,96px) 6px 24px}
+.first-import>div{display:grid;place-items:center;width:84px;height:84px;margin:0 auto 24px;border-radius:22px;background:#eef4ff;color:#2156c9}
+.first-import h2{font-size:21px;line-height:1.45;margin:0}
+.first-import p{text-wrap:balance;max-width:340px;line-height:1.75;color:#546984;font-size:14px;margin:10px auto 24px}
+.first-import .primary{display:flex;align-items:center;margin:auto;min-height:46px;padding:8px 26px;background:#2158ca}
+.first-import a{display:inline-flex;align-items:center;gap:4px;min-height:44px;margin-top:8px;font-size:14px;color:#2056c9}
+.offline-collection>.offline-search{border:1px solid #dfe7f3;margin:0 0 8px;min-width:0}
+.phone-library-bar{display:flex;align-items:center;gap:3px;flex-wrap:wrap}
+.phone-library-bar .offline-list-heading{margin:0 auto 0 0;white-space:nowrap}
+.phone-library-bar>button,.phone-library-bar>.ui-more>button{display:inline-flex;align-items:center;justify-content:center;gap:5px;border:0;background:transparent;min-width:44px;min-height:44px;padding:4px;color:#203d62;font-size:13px}
+.phone-library-bar>button:is([aria-expanded=true],[aria-pressed=true]){color:#1f51c6;background:#edf3ff}
+.offline-collection[data-view=list] .offline-books{margin:2px 0;border-top:0}
+.offline-shelf[data-density=standard] .offline-collection[data-view=list] .offline-item{padding:11px 0}
+.offline-collection[data-view=list] .offline-book-title .cover.small{width:47px;height:63px}
+.offline-collection[data-view=list] .offline-item .offline-read{padding:6px 10px;min-width:76px;color:#2056c9;background:#edf3ff;border:1px solid #dbe7ff;white-space:nowrap;font-size:13px}
+.offline-shelf .offline-toast{bottom:calc(82px + env(safe-area-inset-bottom));min-height:44px;font-size:14px}
+@media(max-width:370px){.phone-library-bar>button span{display:none}.phone-library-bar{gap:0}}

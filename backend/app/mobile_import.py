@@ -9,7 +9,7 @@ from typing import Literal
 from fastapi import HTTPException
 from pydantic import BaseModel, ConfigDict, Field
 
-from .library import import_file, sha
+from .library import DigestMismatch, VersionFileError, import_file, version_file
 from .storage import uid
 
 MAX_BOOK = 300 * 1024 * 1024
@@ -33,11 +33,25 @@ def handler(store, library, roots):
     guard = threading.Lock()
 
     def existing(digest, outcome="existing"):
-        row = store.one("""SELECT v.id,v.book_id,b.status FROM versions v JOIN books b ON v.book_id=b.id
-            WHERE v.hash=?""", (digest,))
-        return {"outcome": outcome, "book": row["book_id"], "version": row["id"], "status": row["status"]} if row else None
+        row = store.one("""SELECT v.id,v.book_id,v.path,v.hash,v.available,b.status,r.removed_at
+            FROM versions v JOIN books b ON v.book_id=b.id
+            LEFT JOIN removed_books r ON r.book_id=b.id WHERE v.hash=?""", (digest,))
+        if not row:
+            return None
+        if row["removed_at"] is not None:
+            raise HTTPException(409, "图书已移出，请先在 NAS「已移出图书」中恢复。")
+        if not row["available"]:
+            return None
+        # A restore can leave the version record without its original file.
+        # Let import_file reattach the verified upload to that same version.
+        if outcome == "existing":
+            try:
+                version_file(store, row, roots, prefer_derived=False)
+            except VersionFileError:
+                return None
+        return {"outcome": outcome, "book": row["book_id"], "version": row["id"], "status": row["status"]}
 
-    def transfer(body: Transfer):
+    def receive(body: Transfer):
         if body.library != library:
             raise HTTPException(409, "此设备绑定的书库与当前 NAS 不同")
         filename = Path(body.filename.replace("\\", "/")).name
@@ -73,14 +87,13 @@ def handler(store, library, roots):
                 return {"outcome": "pending", "offset": offset + len(data)}
             if offset != body.size or not partial.is_file():
                 return {"outcome": "pending", "offset": offset}
-            if sha(partial) != body.digest:
-                partial.unlink()
-                raise HTTPException(422, "文件校验失败，请重试同步")
             target = store.root / "uploads" / (uid() + suffix)
             partial.replace(target)
             try:
                 try:
-                    book = import_file(store, target, roots, original_name=filename)
+                    book = import_file(store, target, roots, original_name=filename, expected_digest=body.digest)
+                except DigestMismatch as exc:
+                    raise HTTPException(422, str(exc)) from exc
                 except sqlite3.IntegrityError:
                     # A directory scan or a manual upload may have registered it in parallel.
                     hit = existing(body.digest)
@@ -93,5 +106,13 @@ def handler(store, library, roots):
             finally:
                 if not store.one("SELECT id FROM versions WHERE path=?", (str(target),)):
                     target.unlink(missing_ok=True)
+
+    def transfer(body: Transfer):
+        try:
+            return receive(body)
+        except PermissionError as exc:
+            raise HTTPException(
+                503, "NAS 无权读写上传目录，请管理员检查 uploads 和 mobile-incoming 的权限，修复后重新同步。"
+            ) from exc
 
     return transfer

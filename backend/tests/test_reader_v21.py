@@ -47,3 +47,15 @@ def test_book_preferences_isolation_and_revert(client):
     client.delete(a).raise_for_status()
     assert 'bookPreferences' not in client.get(mobile).json()
     assert client.get(a).json()==client.get(b).json()
+
+
+def test_reading_font_options_and_device_fallback(client):
+    for font in ['serif','sans','system','mono','local-'+'a'*32]:
+        client.patch('/api/preferences',json={'font':font,'fontWeight':300}).raise_for_status()
+        assert client.get('/api/preferences').json()['font']==font
+    for old,new in [('round','sans'),('fang','serif'),('book','serif'),('kai','serif')]:
+        client.patch('/api/preferences',json={'font':old,'fontWeight':700}).raise_for_status()
+        assert client.get('/api/preferences').json()['font']==new
+    for bad in ['local-', 'local-'+'f'*33, 'private.ttf', None]:
+        assert client.patch('/api/preferences',json={'font':bad}).status_code==400
+    assert client.get('/api/preferences').json()['font']=='serif'

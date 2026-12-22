@@ -1,3 +1,4 @@
+import { damagedChapter, repairChapter, recoverIndexed } from './chapter-repair.js'
 import * as CFI from './epubcfi.js'
 
 const NS = {
@@ -934,7 +935,28 @@ export class EPUB {
     #loader
     #encryption
     constructor({ loadText, loadBlob, getSize, sha1 }) {
-        this.loadText = loadText
+        // Trust valid UTF-8. Re-read a legacy Chinese chapter only when decoding
+        // lost bytes and the document explicitly declares a compatible encoding.
+        const decodeText = async uri => {
+            const text = await loadText(uri)
+            if (!text || !text.includes('\uFFFD')) return text
+            const charset = /(?:<\?xml[^>]*encoding|<meta[^>]*charset)\s*=\s*['"]?(gbk|gb2312|gb18030|big5)\b/i
+                .exec(text.slice(0, 2048))?.[1]
+            if (!charset) return text
+            try {
+                const blob = await loadBlob(uri)
+                const decoder = new TextDecoder(/^big5$/i.test(charset) ? 'big5' : 'gb18030', { fatal: true })
+                return decoder.decode(await blob.arrayBuffer())
+            } catch { return text }
+        }
+        this.readChapter = async uri => {
+            const text = await decodeText(uri)
+            if (!text || !/\.x?html?$/i.test(uri) || !damagedChapter(text)) return { text }
+            try { return await repairChapter(text, async () => (await loadBlob(uri)).arrayBuffer()) }
+            catch { return { text } }
+        }
+        this.loadText = async uri => (await this.readChapter(uri)).text
+        this.recoverIndexed = section => recoverIndexed(section, this)
         this.loadBlob = loadBlob
         this.getSize = getSize
         this.#encryption = new Encryption(deobfuscators(sha1))
@@ -1010,9 +1032,13 @@ ${doc.querySelector('parsererror').innerText}`)
         }
         if (!this.toc && ncxPath) try {
             const resolve = url => resolveURL(url, ncxPath)
-            const ncx = parseNCX(await this.#loadXML(ncxPath), resolve)
-            this.toc = ncx.toc
-            this.pageList = ncx.pageList
+            // Some conversion tools declare toc.ncx but omit the member.
+            const doc = await this.#loadXML(ncxPath)
+            if (doc) {
+                const ncx = parseNCX(doc, resolve)
+                this.toc = ncx.toc
+                this.pageList = ncx.pageList
+            }
         } catch(e) {
             console.warn(e)
         }
@@ -1037,7 +1063,13 @@ ${doc.querySelector('parsererror').innerText}`)
     }
     async loadDocument(item) {
         const str = await this.loadText(item.href)
-        return this.parser.parseFromString(str, item.mediaType)
+        const doc = this.parser.parseFromString(str, item.mediaType)
+        // Keep local extraction/search consistent with the chapter renderer.
+        // Chromium inserts a visible parsererror tree and truncates malformed XHTML.
+        if (item.mediaType === MIME.XHTML &&
+            (doc.querySelector('parsererror') || !doc.documentElement?.namespaceURI))
+            return this.parser.parseFromString(str, MIME.HTML)
+        return doc
     }
     getMediaOverlay() {
         return new MediaOverlay(this, this.#loadXML.bind(this))

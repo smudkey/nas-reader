@@ -7,9 +7,48 @@ from collections import defaultdict
 from .catalog_metadata import BOOK_TEXT_COLUMNS
 from .covers import restore_automatic_covers, restore_manual_covers
 from .wishlist import reconcile_wishlist
+from .storage import now, uid
 
-TABLES = ('books', 'versions', 'pages', 'notes', 'progress', 'shelves', 'preferences',
-          'intervals', 'exposures', 'directories', 'removed_books', 'layouts', 'wishlist', 'reading_completions', 'source_names')
+# Only portable library records belong here. Extracted pages and source
+# layout caches are local to the original files, never snapshot data.
+GROUPS = {
+    'catalog': ('图书资料与收藏', ('books', 'versions', 'source_names', 'removed_books')),
+    'covers': ('图书封面', ('manual_covers', 'automatic_covers')),
+    'shelves': ('我的书单', ('shelves',)),
+    'wishlist': ('心愿单', ('wishlist',)),
+    'notes': ('笔记、标注与书签', ('notes',)),
+    'progress': ('阅读进度', ('progress',)),
+    'stats': ('阅读统计与读完记录', ('intervals', 'exposures', 'reading_completions')),
+    'preferences': ('阅读与书库偏好', ('preferences',)),
+    'directories': ('文档目录', ('directories',)),
+}
+TABLES = tuple(t for name, (_, tables) in GROUPS.items() if name != 'covers' for t in tables)
+ALL = frozenset(GROUPS)
+
+
+def selection(items, allowed=ALL):
+    if items is None:
+        return frozenset(allowed)
+    keys = frozenset(items.split(','))
+    if not keys or not keys <= set(allowed):
+        raise ValueError('请选择有效的备份项目')
+    return keys
+
+
+def available(tables):
+    if not isinstance(tables, dict):
+        raise ValueError('备份格式无效')
+    groups = {name for name, (_, names) in GROUPS.items() if any(t in tables for t in names)}
+    if not groups or ('catalog' in groups and not {'books', 'versions'} <= tables.keys()):
+        raise ValueError('备份项目不完整')
+    return groups
+
+
+def selected_tables(tables, groups):
+    return {t: tables[t] for key, (_, names) in GROUPS.items() if key in groups
+            for t in names if t in tables}
+
+
 DIGEST = re.compile(r'[a-f0-9]{64}')
 
 
@@ -121,7 +160,7 @@ def adopt_metadata(db, bid, row):
     db.execute("""UPDATE books SET favorite=MAX(COALESCE(favorite,0),?),
         status=CASE WHEN status='to_read' AND ? IN ('reading','finished') THEN ? ELSE status END
         WHERE id=?""", (int(bool(row.get('favorite'))), row.get('status'), row.get('status'), bid))
-    for key in ('author', 'publisher', 'isbn', 'description', 'series', 'year', 'print_pages'):
+    for key in ('author', 'publisher', 'isbn', 'description', 'series', 'topic', 'year', 'print_pages'):
         if row.get(key):
             db.execute(f"UPDATE books SET {key}=? WHERE id=? AND ({key} IS NULL OR {key}='')", (row[key], bid))
     if row.get('tags') and row['tags'] != '[]':
@@ -175,23 +214,89 @@ def collapse(db, books, versions):
     db.execute('DROP TABLE backup_version_map')
 
 
-def restore(db, data, *, source_available):
+def _bind_existing(db, refs, data):
+    """For record-only imports, resolve hashes without creating or changing books."""
+    by_hash = {row['hash']: row for row in db.execute('SELECT id,book_id,hash FROM versions WHERE book_id IS NOT NULL')}
+    books, versions, owners = {}, {}, {}
+    skipped = 0
+    if not isinstance(refs, list):
+        raise ValueError('图书标识无效')
+    for ref in refs:
+        if not isinstance(ref, dict):
+            raise ValueError('图书标识无效')
+        row = by_hash.get(ref.get('hash'))
+        if not row or not ref.get('book_id'):
+            continue
+        bid, vid = ref['book_id'], ref['id']
+        if books.setdefault(bid, row['book_id']) != row['book_id'] or versions.setdefault(vid, row['id']) != row['id']:
+            raise IdentityConflict('同一标识对应多本图书，请核对备份。')
+        owners[vid] = bid
+    for table, rows in list(data.items()):
+        linked = []
+        for original in rows:
+            row = original.copy()
+            bid, vid = row.get('book_id'), row.get('version_id')
+            if table == 'shelves':
+                ids = json.loads(row['book_ids'])
+                if not isinstance(ids, list):
+                    raise ValueError('书单格式无效')
+                kept = [books[i] for i in ids if i in books]
+                skipped += len(ids) - len(kept)
+                row['book_ids'] = json.dumps(kept)
+            elif table == 'preferences' and row['key'].startswith('reader:'):
+                key = row['key'][7:]
+                if key not in books:
+                    skipped += 1
+                    continue
+                row['key'] = 'reader:' + books[key]
+            elif table == 'automatic_covers':
+                if row.get('hash') not in by_hash:
+                    skipped += 1
+                    continue
+            elif table == 'wishlist':
+                row['book_id'] = books.get(bid)
+                if not row['book_id']:
+                    row['fulfilled_at'] = None
+            else:
+                if ((bid is not None and bid not in books) or
+                        (vid is not None and vid not in versions) or
+                        (bid and vid and owners.get(vid) != bid)):
+                    skipped += 1
+                    continue
+                if bid:
+                    row['book_id'] = books[bid]
+                if vid:
+                    row['version_id'] = versions[vid]
+            linked.append(row)
+        data[table] = linked
+    return skipped
+
+
+def restore(db, tables, *, source_available, items=None):
+    groups = selection(items, available(tables))
+    data = selected_tables(tables, groups)
+    skipped = 0
+    if not all(isinstance(rows, list) and all(isinstance(row, dict) for row in rows) for rows in data.values()):
+        raise ValueError('备份表格式无效')
     columns = {t: tuple(row['name'] for row in db.execute('PRAGMA table_info('+t+')')) for t in TABLES}
     for table in TABLES:
         rows = data.get(table, [])
-        if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
-            raise ValueError('备份表格式无效')
         for row in rows:
             if set(row) | (set(BOOK_TEXT_COLUMNS) if table == 'books' else set()) != set(columns[table]):
                 raise ValueError('备份字段不匹配')
+    if 'catalog' not in groups:
+        skipped = _bind_existing(db, tables.get('versions', tables.get('book_refs', [])), data)
     source_versions = data.get('versions', [])
     books, versions, _, _ = match(db, source_versions)
-    legacy_books, legacy_versions, _, _ = match(db, source_versions, repair=True)
-    collapse(db, legacy_books, legacy_versions)
-    if books:
+    legacy_books = {}
+    # Repair can change unrelated notes, progress and shelves; never perform
+    # a library-wide merge as a side effect of a partial restore.
+    if groups == ALL:
+        legacy_books, legacy_versions, _, _ = match(db, source_versions, repair=True)
+        collapse(db, legacy_books, legacy_versions)
+    if books and 'shelves' in groups:
         remap_shelves(db, books)
     existing_versions = {row[0] for row in db.execute('SELECT id FROM versions')}
-    retained = existing_versions | {row[0] for row in db.execute('SELECT DISTINCT version_id FROM pages')}
     write = {t: 'INSERT OR IGNORE INTO '+t+'('+','.join(c)+') VALUES ('+','.join('?' for _ in c)+')'
              for t, c in columns.items()}
     for table in TABLES:
@@ -212,6 +317,7 @@ def restore(db, data, *, source_available):
                     continue   # Existing versions and extracted pages keep their source.
                 # The backup contains metadata, not files or derived PDF caches.
                 row['derived'] = ''
+                row['text_pages'] = 0
                 row['available'] = int(bool(row['available']) and source_available(row))
             if 'book_id' in row:
                 row['book_id'] = books.get(row['book_id'], row['book_id'])
@@ -222,9 +328,14 @@ def restore(db, data, *, source_available):
             if table == 'shelves':
                 merge_shelf(db,row,books)
                 continue
-            if table == 'layouts' and row['version_id'] in retained:
-                continue   # Layout caches are tied to the canonical extracted text.
-            db.execute(write[table], [row[key] for key in columns[table]])
+            if table == 'preferences' and row['key'].startswith('reader:'):
+                key = row['key'][7:]
+                row['key'] = 'reader:' + books.get(key, key)
+            inserted = db.execute(write[table], [row[key] for key in columns[table]]).rowcount
+            if (inserted and table == 'versions' and row['available'] and row['book_id']
+                    and row['format'] in ('pdf','epub','txt','md','markdown')):
+                db.execute("INSERT INTO jobs(id,type,version_id,total,created,updated) VALUES(?,'layout',?,?,?,?)",
+                           (uid(), row['id'], row['pages'], now(), now()))
     manual = data.get('manual_covers', [])
     if not isinstance(manual, list):
         raise ValueError('备份封面格式无效')
@@ -236,5 +347,6 @@ def restore(db, data, *, source_available):
         else r for r in manual
     ])
     restore_automatic_covers(db, data.get('automatic_covers', []))
-    reconcile_wishlist(db)
-    return {'matched_books': len(books), 'repaired_books': len(legacy_books)}
+    if 'wishlist' in groups:
+        reconcile_wishlist(db)
+    return {'matched_books': len(books), 'repaired_books': len(legacy_books), 'skipped': skipped}

@@ -1,4 +1,4 @@
-:root{font:16px/1.5 system-ui,"PingFang SC","Microsoft YaHei",sans-serif;color:#17233a;background:#f6f7fa;color-scheme:light;--ink:#17233a;--sub:#53627a;--line:#dce3ed;--accent:#2458d3;--tint:#edf3ff}
+:root{font:16px/1.5 system-ui,sans-serif;color:#17233a;background:#f6f7fa;color-scheme:light;--ink:#17233a;--sub:#53627a;--line:#dce3ed;--accent:#2458d3;--tint:#edf3ff}
 *,*::before,*::after{box-sizing:border-box}
 body{margin:0;min-width:0}button,input{font:inherit}button,label,a,summary{-webkit-tap-highlight-color:transparent}
 button,a,summary{touch-action:manipulation}:focus-visible{outline:2px solid var(--accent);outline-offset:3px}::selection{background:#d6e3ff}

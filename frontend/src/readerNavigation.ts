@@ -1,4 +1,22 @@
 export type TapInput={x:number;width:number;elapsed:number;distance:number;selected:boolean;interactive:boolean;blocked:boolean};
+type Chapter={section:number;paragraph:number;label:string;href?:string};
+export function currentChapterIndex(items:readonly Chapter[],section:number,paragraph?:number,epub?:{href?:string;label?:string}){
+ // A spine section can contain multiple anchors, sometimes with identical labels.
+ if(epub?.href){
+  const exact=items.findIndex(item=>item.href===epub.href);
+  if(exact>=0)return exact;
+ }
+ if(epub?.label){
+  const match=items.findIndex(item=>item.section===section&&item.label===epub.label);
+  if(match>=0)return match;
+ }
+ // Continuation blocks and pages without a heading belong to the preceding chapter.
+ for(let i=items.length-1;i>=0;i--){
+  const item=items[i];
+  if(item.section<section||item.section===section&&(paragraph===undefined||item.paragraph<=paragraph))return i;
+ }
+ return -1;
+}
 type NoteLocation={kind:string;page:number;anchor:{section?:number;mode?:string;scroll?:number;offset?:number;textOffset?:number;cfi?:string;rects?:number[][]}};
 export function noteReadingTarget(note:NoteLocation,format:string){
  const anchor=note.anchor;
@@ -28,8 +46,10 @@ export function createNavigationQueue<T>(execute:(target:T)=>Promise<void>){
 }
 export type TapAction='previous'|'next'|'controls'|null;
 export function readerChromeState(state:{mobile:boolean;immersive:boolean;maximized?:boolean;visible:boolean;busy:boolean}){
- const focusMode=state.immersive||!state.mobile&&!!state.maximized;
- return{focusMode,shown:!focusMode||state.visible||state.busy};
+ // Only explicit fullscreen owns the system bars. Both modes can float the reader tools.
+ const systemFullscreen=!!state.maximized;
+ const focusMode=state.immersive||systemFullscreen;
+ return{focusMode,systemFullscreen,shown:!focusMode||state.visible||state.busy};
 }
 export function pageJumpTarget(value:string,total:number){
  const digits=value.normalize('NFKC').trim();
@@ -37,7 +57,15 @@ export function pageJumpTarget(value:string,total:number){
  const page=Number(digits);
  return Number.isSafeInteger(page)&&page>=1&&page<=total?page-1:null;
 }
-export type ReadingGesture={action:Exclude<TapAction,null>;source:'tap'|'swipe'};
+export type ReadingGesture={action:Exclude<TapAction,null>;source:'tap'|'swipe'}|{action:'figure';source:'tap';page:number};
+
+// A full-width figure slot is reserved before PDF rendering. Only the
+// pixels painted by object-fit:contain are an image, not its letterbox.
+export function insideFigure(x:number,y:number,width:number,height:number,pixelsX:number,pixelsY:number){
+ if(width<=0||height<=0||pixelsX<=0||pixelsY<=0)return false;
+ const scale=Math.min(width/pixelsX,height/pixelsY);
+ return Math.abs(x-width/2)<=pixelsX*scale/2&&Math.abs(y-height/2)<=pixelsY*scale/2;
+}
 export function readingSwipeAllowed(state:{enabled?:boolean;pdfPanning?:boolean;viewportScale?:number}){
  return state.enabled!==false&&!state.pdfPanning&&(state.viewportScale||1)<=1.05;
 }
@@ -49,7 +77,7 @@ export function bindReadingTouch(target:EventTarget,handlers:{start:(e:TouchEven
  target.addEventListener('touchstart',start,{capture:true,passive:true});target.addEventListener('touchmove',move,{capture:true,passive:false});target.addEventListener('touchend',end,{capture:true,passive:true});target.addEventListener('touchcancel',cancel,{capture:true,passive:true});
  return()=>{target.removeEventListener('touchstart',start,{capture:true});target.removeEventListener('touchmove',move,{capture:true});target.removeEventListener('touchend',end,{capture:true});target.removeEventListener('touchcancel',cancel,{capture:true});};
 }
-export type PointerSample={id:number;x:number;y:number;at:number;touch:boolean;button?:number;selected?:boolean;interactive?:boolean};
+export type PointerSample={figure?:number;id:number;x:number;y:number;at:number;touch:boolean;button?:number;selected?:boolean;interactive?:boolean};
 export function swipeAction(input:{dx:number;dy:number;width:number;elapsed:number;selected:boolean;interactive:boolean;blocked:boolean}):'previous'|'next'|null{
  if(input.blocked||input.selected||input.interactive||input.width<=0||input.elapsed>900||input.elapsed<0||Math.abs(input.dx)<Math.max(48,Math.min(96,input.width*.15))||Math.abs(input.dx)<Math.abs(input.dy)*1.6)return null;
  return input.dx<0?'next':'previous';
@@ -72,18 +100,19 @@ export function createReadingGesture(){
    return !!context&&!context.blocked&&context.width>0&&press.touch&&!press.vertical&&touches.size===1&&!press.selected&&!point.selected&&!press.interactive&&!point.interactive&&point.at-press.at>=0&&point.at-press.at<=900&&dx>=16&&dx>dy*1.6;
   },
   cancel(id:number){touches.delete(id);press=null;},
-  end(point:PointerSample,context:{left:number;width:number;blocked:boolean}):ReadingGesture|null{
+  end(point:PointerSample,context:GestureContext):ReadingGesture|null{
    touches.delete(point.id);const start=press;if(!start||start.id!==point.id)return null;press=null;
    const elapsed=point.at-start.at,dx=point.x-start.x,dy=point.y-start.y;
    const selected=!!(point.selected||start.selected),interactive=!!(point.interactive||start.interactive);
    if(start.touch&&!start.vertical){const action=swipeAction({dx,dy,width:context.width,elapsed,selected,interactive,blocked:context.blocked});if(action)return{action,source:'swipe'};}
    const action=tapAction({x:point.x-context.left,width:context.width,elapsed,distance:Math.max(start.distance,Math.hypot(dx,dy)),selected,interactive,blocked:context.blocked});
+   if(action&&(action==='controls'||context.edgeTurns===false)&&start.figure&&start.figure===point.figure)return {action:'figure',source:'tap',page:start.figure};
    return action?{action,source:'tap'}:null;
   },
  };
 }
 type InputSource='pointer'|'touch';
-type GestureContext={left:number;width:number;blocked:boolean};
+type GestureContext={left:number;width:number;blocked:boolean;edgeTurns?:boolean};
 // Some embedded browsers send Touch Events without Pointer Events. Prefer the
 // touch stream when both arrive, then consume its synthetic compatibility click.
 export function createReadingInput(){

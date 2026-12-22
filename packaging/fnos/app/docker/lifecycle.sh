@@ -103,13 +103,13 @@ reader_data_task() {
     --security-opt no-new-privileges --volume "$1:/data:rw" \
     --entrypoint python "$READER_IMAGE" /app/backend/app/fnos_data.py "$2" "$TRIM_UID" "$TRIM_GID"
 }
-reader_prepare_database() {
+reader_prepare_data() {
   local data name
-  for name in reader.sqlite3 reader.sqlite3-wal reader.sqlite3-shm reader.sqlite3-journal; do
+  for name in reader.sqlite3 reader.sqlite3-wal reader.sqlite3-shm reader.sqlite3-journal uploads mobile-incoming derived; do
     if [ -e "$TRIM_PKGVAR/$name" ] || [ -L "$TRIM_PKGVAR/$name" ]; then
-      data="$(reader_managed_data)" || reader_fail '无法核实飞牛应用数据目录，未调整数据库权限。'
+      data="$(reader_managed_data)" || reader_fail '无法核实飞牛应用数据目录，未调整书库数据权限。'
       reader_data_task "$data" repair >> "$READER_LOG" 2>&1 ||
-        reader_fail "无法安全修复书库数据库权限，未重建数据库。日志：$READER_LOG"
+        reader_fail "无法安全修复数据库或应用目录权限，未重建数据库。日志：$READER_LOG"
       return
     fi
   done
@@ -134,15 +134,33 @@ finally:
 ' >> "$READER_LOG" 2>&1 || reader_fail "初始化管理员密码失败。日志：$READER_LOG"
   fi
 }
+reader_ipv4_only() {
+  local published
+  published="$(docker port "$READER_WEB" 8765/tcp 2>> "$READER_LOG")" || return 1
+  printf 'Published 8765/tcp: %s\n' "$published" >> "$READER_LOG"
+  # Require exactly one IPv4 binding; an additional line is a failure.
+  [ "$published" = "0.0.0.0:${wizard_port:-8765}" ]
+}
 reader_start() {
   reader_docker; reader_env check; reader_data; reader_owned
   reader_select_network
   if ! reader_image_matches; then reader_load_image; fi
-  reader_prepare_database
-  local started project database_error
+  reader_prepare_data
+  local started project database_error binding port="${wizard_port:-8765}"
+  local -a recreate=()
+  [[ "$port" =~ ^[1-9][0-9]{0,4}$ ]] && [ "$port" -le 65535 ] || reader_fail '书库端口必须为 1 至 65535 的整数。'
+  # A stopped container keeps its original publish settings, even on a same-version upgrade.
+  if binding="$(docker inspect --format '{{range (index .HostConfig.PortBindings "8765/tcp")}}{{.HostIp}}:{{.HostPort}}{{end}}' "$READER_WEB" 2>/dev/null)" && [ "$binding" != "0.0.0.0:$port" ]; then
+    printf '%s\n' 'Recreating containers to replace previous port bindings' >> "$READER_LOG"
+    recreate=(--force-recreate)
+  fi
   started="$(date +%s)"
   printf '%s\n' 'Starting NAS Reader' >> "$READER_LOG"
-  if reader_compose up -d --no-build --pull never >> "$READER_LOG" 2>&1; then return; fi
+  if reader_compose up -d --no-build --pull never "${recreate[@]}" >> "$READER_LOG" 2>&1; then
+    if reader_ipv4_only; then return; fi
+    reader_compose stop >> "$READER_LOG" 2>&1 || reader_fail "端口校验未通过，停止书库失败，请在 Docker 中检查书库容器。日志：$READER_LOG"
+    reader_fail "书库端口未能限定为 IPv4 0.0.0.0:$port，已停止书库。请检查 Docker 端口映射。日志：$READER_LOG"
+  fi
   # Identify failures from this start attempt on our own container. Do not
   # read or change database files as host root to diagnose the failure.
   project="$(docker inspect --format '{{ index .Config.Labels "com.docker.compose.project" }}' "$READER_WEB" 2>/dev/null || true)"

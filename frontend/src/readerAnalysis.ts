@@ -35,6 +35,6 @@ export async function prepareLocalText(input:AnalysisInput,signal:AbortSignal){
  const model=await analyseText(input,signal);
  if(!signal.aborted)prepared.set(input.sections,model);
 }
-export function textModel(sections:AnalysisInput['sections'],title:string,format:string){
- return prepared.get(sections)??buildTextStructure(sections,title,format);
+export function textModel(sections:AnalysisInput['sections'],title:string,format:string,stats?:Content['typography']){
+ return prepared.get(sections)??buildTextStructure(sections,title,format,stats);
 }

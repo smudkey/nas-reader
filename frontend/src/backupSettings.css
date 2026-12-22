@@ -1,9 +1,49 @@
-.backup-download{display:inline-flex;align-items:center;justify-content:center;min-height:44px;padding:9px 16px;border:1px solid #aeb8c7;border-radius:8px;background:#fff;color:var(--ink);transition:background .16s}
-.backup-download:hover{background:#edf1f8;color:var(--ink)}
-.backup-download[aria-disabled=true]{opacity:.55;cursor:wait}
-.backup-progress{margin-top:12px;padding:12px 14px;border:1px solid #dde7fa;border-radius:8px;background:#f6f9ff}
-.backup-progress-label{display:flex;justify-content:space-between;gap:12px;font-size:14px;font-variant-numeric:tabular-nums}
-.backup-progress progress{display:block;width:100%;height:12px;margin:6px 0 0;accent-color:var(--primary)}
-.backup-progress p{margin:8px 0 0}
-.backup-progress[data-state=failed]{background:#fff4f5;border-color:#ebcbd0}
-.backup-progress[data-state=failed] progress{accent-color:#a01a1a}
+.backup-items{container-type:inline-size;min-width:0;margin:12px 0 16px;padding:0;border:0}
+.backup-pick,.backup-pick>div,.backup-pick strong,.backup-group h4{display:flex;align-items:center}
+.backup-pick{justify-content:space-between;flex-wrap:wrap;gap:4px 10px;margin-bottom:6px}
+.backup-pick strong{font-size:14px;gap:9px}
+.backup-pick strong span{font-size:12px;font-weight:500;color:#506485;font-variant-numeric:tabular-nums}
+.backup-pick>div{gap:14px}
+.backup-pick button{padding:4px 0;min-height:36px;font-size:13px;border:none;background:none;color:var(--settings-blue,#2156b4)}
+.backup-pick button:hover{text-decoration:underline}
+.backup-columns{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);border:1px solid #dfe6f0;border-radius:10px;overflow:hidden}
+.backup-group+.backup-group{border-left:1px solid #dfe6f0}
+.backup-group h4{margin:0 0 4px;gap:8px;background:#f4f7fc;padding:10px 14px;font-size:13px;color:#364a69}
+.backup-group svg{color:#2958bd}
+.backup-group:nth-child(2) svg{color:#007968}
+.backup-group:nth-child(3) svg{color:#754cb2}
+.backup-group{padding-bottom:4px}
+.backup-group label{display:flex;flex-direction:row;align-items:center;gap:9px;text-align:left;padding:7px 14px;font-size:14px;cursor:pointer;min-height:40px;line-height:1.45}
+.backup-group label:hover,.backup-group label:focus-within{background:#f2f7ff}
+.backup-group input[type=checkbox]{flex:none;width:17px;height:17px;accent-color:var(--settings-blue,#2454c1);margin:0}
+.backup-items .backup-tip{color:var(--settings-muted,#506485);font-size:13px;margin:9px 0 0}
+@container(max-width:570px){
+ .backup-columns{display:block}
+ .backup-group+.backup-group{border:0;border-top:1px solid #dfe6f0}
+ .backup-group{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+ .backup-group h4{grid-column:1/-1;padding:6px 10px;margin:0}
+ .backup-group{padding-bottom:0}
+ .backup-start{width:100%;justify-content:center}
+ .backup-items{margin:8px 0 10px}
+ .backup-group label{font-size:13px;gap:7px;min-height:42px;padding:6px 9px}
+ .backup-group label:last-child:nth-child(even){grid-column:1/-1}
+ .backup-pick>div{gap:9px}
+ .backup-pick strong{gap:5px;font-size:13px}
+}
+@container(max-width:302px){
+ .backup-group{display:block}
+}
+.backup-start{display:inline-flex;gap:8px;align-items:center;min-height:42px}
+.backup-review{border-block:1px solid #e3e9f1;margin:12px 0;padding:0 0 12px}
+.backup-review .row{margin-top:12px}
+.backup-float{position:fixed;z-index:1450;right:18px;bottom:20px;max-width:calc(100vw - 32px);width:318px;border:1px solid #d5deed;border-radius:12px;padding:8px 14px 14px;color:#182a47;background:#fff;box-shadow:0 5px 25px #1c3e6e24;font-size:14px}
+.backup-float.mini{width:auto;padding:3px 10px}
+.backup-float-head,.backup-save{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.backup-float button{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:38px;color:#183866;background:none;border:none;padding:4px;font-size:14px;font-weight:600}
+.backup-float progress{width:100%;display:block;accent-color:#2454c1;height:10px}
+.backup-save{font-size:13px;color:#485f79;margin-top:3px}
+.backup-save a{background:#2154c5;color:#fff;padding:9px 13px;border-radius:7px;font-weight:600}
+.backup-float p{color:#98253c;margin:5px 0 0}
+@media(max-width:800px){
+ .backup-float{bottom:calc(80px + env(safe-area-inset-bottom));right:12px}
+}

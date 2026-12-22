@@ -1,3 +1,4 @@
+import {desktop} from './desktop';
 import {useEffect,useRef,useState} from 'react';
 import {CircleHelp} from 'lucide-react';
 import {api} from './api';
@@ -41,9 +42,9 @@ export default function Catalog({upload,onRefresh,standalone}:Props){
   <TaskCenter upload={upload} target={target} onScans={updateScans} onRefresh={refresh}
     initialDirectory={params.get('directory')} jump={params.has('progress')}/>
   <details className="settings-disclosure catalog-help">
-   <summary><CircleHelp size={16}/>如何设置根目录和访问权限？</summary>
-   <p>在飞牛应用中心打开「NAS 书库 → 应用配置」，填写文档根目录的绝对路径，再到「授权目录」授予应用用户对该目录及子目录的读取权限。回到此页添加目录并扫描，原书保留在 NAS。</p>
-   {config?<dl><div><dt>已配置的 NAS 根目录</dt><dd>{(config.library_display_roots||config.library_roots).join('、')||'尚未授权'}</dd></div><div><dt>应用数据目录</dt><dd>{config.data_dir}</dd></div></dl>:
+   <summary><CircleHelp size={16}/>{desktop?'如何添加本机文件夹？':'如何设置根目录和访问权限？'}</summary>
+   {desktop?<p>点「添加文件夹」，在系统窗口中选取藏书位置，再确认扫描范围。应用仅扫描选定的文件夹，不移动原件。请保持外接磁盘的路径不变。</p>:<p>在飞牛应用中心打开「NAS 书库 → 应用配置」，填写文档根目录的绝对路径，再到「授权目录」授予应用用户对该目录及子目录的读取权限。回到此页添加目录并扫描，原书保留在 NAS。</p>}
+   {config?<dl><div><dt>{desktop?'已选择的本机目录':'已配置的 NAS 根目录'}</dt><dd>{(config.library_display_roots||config.library_roots).join('、')||'尚未授权'}</dd></div><div><dt>应用数据目录</dt><dd>{config.data_dir}</dd></div></dl>:
     error?<p role="alert">{error}</p>:<p role="status">正在获取目录信息…</p>}
   </details>
  </div>;

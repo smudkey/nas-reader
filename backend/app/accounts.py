@@ -41,7 +41,7 @@ READER_PATHS = {
             r'catalog/(?:page|summary|notebooks|shelf-summary|next/[^/]+/[^/]+)',
             r'mobile/(?:identity|wishlist|(?:state|cover)/[^/]+)'),
     'POST': (r'auth/logout|auth/password|activity|wishlist|notes|smart-shelves|search/text',
-             r'catalog/(?:pick|notes)|versions/[^/]+/search|mobile/(?:sync|wishlist)',
+             r'catalog/(?:messages|pick|notes|queue|home|layout)|versions/[^/]+/search|mobile/(?:sync|wishlist)',
              r'shelves(?:/[^/]+/(?:move|books|books/remove))?'),
     'PATCH': (r'(?:books|notes|wishlist)/[^/]+|preferences(?:/book/[^/]+)?|shelves/[^/]+/name',),
     'PUT': (r'progress/[^/]+|shelves/[^/]+(?:/books/order)?',),
@@ -92,7 +92,7 @@ def _projection(writable):
       CREATE TEMP VIEW books AS
         SELECT b.id,b.title,b.author,b.publisher,b.year,b.print_pages,b.tags,
                coalesce(r.favorite,0) favorite,coalesce(r.status,'to_read') status,
-               b.created,b.updated,b.isbn,b.series,b.description
+               b.created,b.updated,b.isbn,b.series,b.description,b.topic
         FROM main.books b LEFT JOIN reader_books r ON r.owner=reader_owner() AND r.book_id=b.id
         WHERE NOT EXISTS(SELECT 1 FROM main.removed_books x WHERE x.book_id=b.id);
       CREATE TEMP VIEW versions AS SELECT v.* FROM main.versions v WHERE v.book_id IS NOT NULL

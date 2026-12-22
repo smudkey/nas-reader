@@ -1,8 +1,9 @@
 import {Capacitor,registerPlugin} from '@capacitor/core';
 import {parseNasOrigin} from './origin.mjs';
 import {modePreference,saveMode} from './local-collection.mjs';
-import {readLibraryView,saveLibraryView} from '@reader/libraryView.ts';
+
 import {version} from '../package.json';
+import {setupUpdates} from './updates.mjs';
 
 const reader=registerPlugin('NasReader'),form=document.querySelector('#connect-form'),address=document.querySelector('#address');
 const http=document.querySelector('#allow-http'),options=document.querySelector('#connection-options'),status=document.querySelector('#status');
@@ -30,17 +31,16 @@ function showPanel(initial=false){
 window.addEventListener('hashchange',()=>showPanel());
 showPanel(true);
 const modes=document.querySelector('#reader-mode');
-const view=document.querySelector('#library-view');
 const restoreChoices=()=>{
- view.querySelector(`input[value="${readLibraryView('list')}"]`).checked=true;
- modes.querySelector(`input[value="${modePreference()}"]`).checked=true;
+ modes.querySelector('input[value="'+modePreference()+'"]').checked=true;
+ window.dispatchEvent(new Event('reader-source'));
 };
 restoreChoices();window.addEventListener('pageshow',restoreChoices);
-view.addEventListener('change',event=>{if(event.target.checked)saveLibraryView(event.target.value);});
 const taskButton=document.querySelector('#nas-tasks'),taskStatus=document.querySelector('#nas-tasks-status');
 const backupButton=document.querySelector('#nas-backup'),backupStatus=document.querySelector('#nas-backup-status');
 const android=Capacitor.getPlatform()==='android';
 if(android){
+ setupUpdates(version,reader);
  form.hidden=true;
  import('./NasConnection.jsx').then(m=>m.mountConnection(form,reader,check)).catch(()=>{badge.textContent='无法加载连接设置，请重新打开。';});
 }
@@ -61,7 +61,7 @@ backupButton.addEventListener('click',async()=>{
  catch(error){backupStatus.textContent=error.message||'无法打开系统浏览器，请手动打开 NAS 书库。';backupStatus.classList.add('error');}
  finally{backupButton.disabled=!configuredOrigin;}
 });
-modes.addEventListener('change',event=>saveMode(event.target.value));
+modes.addEventListener('change',event=>{saveMode(event.target.value);restoreChoices();});
 let checking=0;
 const message=(value,error=false)=>{status.textContent=value;status.classList.toggle('error',error);status.hidden=!value;};
 const label=(value,state='local')=>{badge.textContent=value;badge.dataset.state=state;};
@@ -92,6 +92,8 @@ async function check(load=false){
   if((personal?identity.library:'')!==(localStorage.getItem('reader:partition')||'')){
    label('请重新登录以切换书库账号','login');return;
   }
+  localStorage.setItem('reader:layout-library',identity.library);
+  window.dispatchEvent(new Event('reader-source'));
   taskButton.disabled=personal;backupButton.disabled=personal||!android;
   if(personal){taskStatus.textContent='扫描与上传由管理员操作。';backupStatus.textContent='仅管理员可维护公共书库。';}
   const via={lan:'家庭局域网',tailscale:'Tailscale 专网',https:'HTTPS'}[mode];

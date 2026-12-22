@@ -96,8 +96,9 @@ def routes(store, roots=()):
 
     @router.get("/identity")
     def identity():
-        capabilities = ["note-edits", "book-import", "pdf-text", "book-covers", "wishlist", "paged-catalog", "content-window", "discovery", "pdf-view", "notebooks"]
+        capabilities = ["note-edits", "book-import", "pdf-text", "book-covers", "wishlist", "paged-catalog", "content-window", "discovery", "pdf-view", "notebooks", "topics", "reading-home", "interface-layout", "messages"]
         reader=current_reader.get()
+        if not reader:capabilities.append("auto-topics")
         if reader:capabilities.remove("book-import");capabilities.remove("pdf-text")
         return {"library":library_id(library),"protocol":1,"capabilities":capabilities,
                 "username":reader.name if reader else "admin","role":"reader" if reader else "admin"}

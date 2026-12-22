@@ -1,3 +1,4 @@
+import {topicAfterText} from './auto-topic.mjs';
 import {applyPdfPages} from './pdf-text-sync.mjs';
 import {canEraseRecords,canReleaseFile} from './offline-state.mjs';
 
@@ -74,6 +75,21 @@ export function pruneContentCache(){
   };
  });
 }
+// Recheck the latest record in the write transaction: recognition and
+// manual editing may finish while another book is being classified.
+export function setMissingTopic(key,topic){
+ return transaction('books','readwrite',(tx,set)=>{
+  const table=tx.objectStore('books'),get=table.get(key);
+  get.onsuccess=()=>{
+   const entry=get.result;
+   if(!entry||entry.released||entry.book.topic)return set(false);
+   const {topicProbe,...rest}=entry;
+   table.put({...rest,book:{...entry.book,topic},metadataOverrides:{...entry.metadataOverrides,topic}});
+   set(true);
+  };
+ });
+}
+
 export function patchBookMetadata(keys,patch,local=false){
  return transaction('books','readwrite',(tx,set)=>{
   const table=tx.objectStore('books');
@@ -93,6 +109,24 @@ export function patchBookMetadata(keys,patch,local=false){
 export const getContent=key=>transaction('contents','readonly',(tx,set)=>{
  const get=tx.objectStore('contents').get(key);get.onsuccess=()=>set(get.result?.content);
 });
+// A re-download or removal while the EPUB was being read wins. Keep the
+// original blob and all user data separate from the derived text cache.
+export function saveEpubRepairs(key,before,after){
+ return transaction(['contents','text-index'],'readwrite',(tx,set)=>{
+  const table=tx.objectStore('contents'),read=table.get(key);
+  read.onsuccess=()=>{
+   const stored=read.result?.content;
+   if(!stored||stored.version.id!==before.version.id||stored.version.hash!==before.version.hash||
+      stored.reflowRevision!==before.reflowRevision||stored.sections.length!==before.sections.length||
+      stored.sections.some((s,i)=>s.n!==before.sections[i].n||s.text!==before.sections[i].text))return;
+   const sections=stored.sections.map((s,i)=>after.sections[i]===before.sections[i]?s:
+    {...s,text:after.sections[i].text,structure:after.sections[i].structure});
+   table.put({...read.result,content:{...stored,sections,epubImagesIndexed:after.epubImagesIndexed,reflowRevision:after.reflowRevision}});
+   tx.objectStore('text-index').delete(key);
+   set(true);
+  };
+ });
+}
 export const getOriginal=key=>transaction('contents','readonly',(tx,set)=>{
  const get=tx.objectStore('contents').get(key);get.onsuccess=()=>set(get.result?.original);
 });
@@ -143,15 +177,24 @@ export function updateBookCover(key,change){
  });
 }
 export function storePdfPageResults(key,results,{details=false}={}){
- return transaction('contents','readwrite',(tx,set)=>{
+ let newTopic;
+ return transaction(['contents','books'],'readwrite',(tx,set)=>{
   const table=tx.objectStore('contents'),get=table.get(key);
   get.onsuccess=()=>{
    if(!get.result?.content.sections)return;
    const {item,changed,updated}=applyPdfPages(get.result,results);
    if(updated)table.put(item);
+   if(changed.length&&key.startsWith('phone|')){
+    const books=tx.objectStore('books'),read=books.get(key);
+    read.onsuccess=()=>{
+     const updatedBook=topicAfterText(read.result,item.content.sections);
+     if(updatedBook){books.put(updatedBook);newTopic=updatedBook.book.topic;}
+    };
+   }
    set(details?{content:item.content,changed,attempted:item.ocrAttempted??[]}:item.content);
   };
  }).then(outcome=>{
+  if(newTopic)window.dispatchEvent(new CustomEvent('offline-topic',{detail:{key,topic:newTopic}}));
   if(details&&outcome)for(const {page,state} of results){
    if(state==='nas'&&outcome.content.sections[page-1]?.pdfTextState==='nas'){
     if(!mirrored.has(key))mirrored.set(key,new Set());

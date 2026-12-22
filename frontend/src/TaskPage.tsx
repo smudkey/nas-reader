@@ -6,7 +6,7 @@ type TaskWindow = Window & {
  NasTaskWindow?:{postMessage:(command:string)=>void};
  webkit?:{messageHandlers?:{NasTaskWindow?:{postMessage:(command:string)=>void}}};
 };
-export type UploadTools=UploadState&{onUpload:()=>void;uploadRevision:number};
+export type UploadTools=UploadState&{pickedFolder?:string;consumeFolder?:()=>void;onUpload:()=>void;uploadRevision:number};
 export type UploadBatch={started:string;total:number;processed:number;added:number;reused:number;archives:number;review:number;issues:{file:string;reason:string}[]};
 export default function TaskPage(upload:UploadTools){
  const nativeWindow=window as TaskWindow;

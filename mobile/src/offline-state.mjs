@@ -80,8 +80,8 @@ export function canReleaseFile(entry,state){
 }
 
 export function visibleNotes(state){
- const current=new Map(state.remoteNotes.map(note=>[note.id,note]));
- for(const entry of [...state.notes].reverse())current.set(entry.note.id,entry.note);
+ const current=new Map((state.remoteNotes??[]).map(note=>[note.id,note]));
+ for(const entry of [...(state.notes??[])].reverse())current.set(entry.note.id,entry.note);
  return [...current.values()];
 }
 

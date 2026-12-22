@@ -4,7 +4,7 @@ import unicodedata
 
 from fastapi import HTTPException
 
-BOOK_TEXT_COLUMNS = {"isbn": 13, "series": 240, "description": 4000}
+BOOK_TEXT_COLUMNS = {"isbn": 13, "series": 240, "description": 4000, "topic": 32}
 EDITABLE_BOOK_FIELDS = {"title", "author", "publisher", "year", "print_pages", "tags", "favorite", "status", *BOOK_TEXT_COLUMNS}
 
 

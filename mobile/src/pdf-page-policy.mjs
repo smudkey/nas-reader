@@ -43,3 +43,22 @@ export function pdfPaintEvidence(list,view,ops){
  }
  return {ink,largeImage};
 }
+
+// The same small RGB preview used for blank detection can rule in a
+// full-bleed photograph. A small illustration, coloured background or
+// limited-palette diagram alone is not enough to skip OCR.
+export function rasterKind(pixels){
+ let low=255,high=0,colour=0,ink=0;
+ const bins=new Set();
+ for(let n=0;n<pixels.length;n+=4){
+  const r=pixels[n],g=pixels[n+1],b=pixels[n+2];
+  const light=(2*r+5*g+b)/8;
+  low=Math.min(low,light);high=Math.max(high,light);
+  if(light<228)ink++;
+  if(Math.max(r,g,b)-Math.min(r,g,b)>36)colour++;
+  bins.add(((r>>4)<<8)|((g>>4)<<4)|(b>>4));
+ }
+ if(high-low<=5)return 'blank';
+ const count=pixels.length/4;
+ return bins.size>150&&ink>count*.42&&colour>count*.16?'photo':'scan';
+}

@@ -1,19 +1,20 @@
+import {BookMarked,NotebookPen} from 'lucide-react';
 import {useEffect,useState} from 'react';
 import {api,askConfirm,notify,type Book,type Content,type Shelf,type Version} from './api';
 import {browseNotes,type Entry} from './NotebookWorkspace';
 import {Cover} from './components';
 import type {ReadingMap} from './contentWindow';
 
-function useMatches(q:string,exclude:string){
+function useMatches(q:string,exclude:string,versions=false){
  const [state,setState]=useState<{q:string;books:Book[];error?:string}>();
  useEffect(()=>{
   if(!q.trim())return;
   const ctrl=new AbortController();
-  const timer=setTimeout(()=>void api<{books:Book[]}>('/catalog/page?size=10&q='+encodeURIComponent(q.trim()),'GET',undefined,ctrl.signal)
+  const timer=setTimeout(()=>void api<{books:Book[]}>(versions?'/catalog/versions/'+exclude:'/catalog/page?size=10&q='+encodeURIComponent(q.trim()),'GET',undefined,ctrl.signal)
    .then(r=>{if(!ctrl.signal.aborted)setState({q,books:r.books.filter(b=>b.id!==exclude)});})
    .catch(e=>{if(!ctrl.signal.aborted)setState({q,books:[],error:e.message});}),250);
   return()=>{ctrl.abort();clearTimeout(timer);};
- },[q,exclude]);
+ },[q,exclude,versions]);
  return state?.q===q?state:undefined;
 }
 
@@ -30,10 +31,12 @@ export function BookCompanion({book,shelves}:{book:Book;shelves:Shelf[]}){
  const url='#/notes?book='+book.id;
  return <div className="pro-overview">
   <section><h3>最近笔记 <a href={url}>查看全部</a></h3>
-   {error||(!notes?'正在读取…':!notes.length?'阅读时选中文字，即可添加笔记。':notes.map(n=>
+   {error||(!notes?'正在读取…':!notes.length?<div className="companion-empty">
+     <NotebookPen size={21}/><span><strong>还没有笔记</strong>阅读时选中文字，即可添加高亮与笔记。</span>
+    </div>:notes.map(n=>
     <a className="pro-quote" key={n.id} href={url+'&note='+n.id}>{n.note||n.quote||'书签'}</a>))}
   </section>
-  <section><h3>所在书单</h3>{own.length?own.map(s=><a key={s.id} href={'#/library/'+s.id}>{s.name}</a>):'尚未加入书单'}</section>
+  <section><h3>所在书单</h3>{own.length?own.map(s=><a key={s.id} href={'#/library/'+s.id}>{s.name}</a>):<div className="companion-empty"><BookMarked size={20}/>尚未加入书单</div>}</section>
   {!!related?.books.length&&<section className="pro-related"><h3>书库中与「{term}」相关的书</h3>
    {related.books.slice(0,4).map(b=><a key={b.id} href={'#/book/'+b.id}><Cover small book={b}/>{b.title}</a>)}</section>}
  </div>;
@@ -60,8 +63,8 @@ export function Chapters({version}:{version:Version}){
 
 export function AssociateVersion({book,onRefresh}:{book:Book;onRefresh:()=>void}){
  const [q,setQ]=useState(book.title),[busy,setBusy]=useState(false);
- const matches=useMatches(q,book.id);
- const info=(b:Book)=>[b.author,b.year,b.isbn,...b.versions.map(v=>v.format.toUpperCase())].filter(Boolean).join(' · ');
+ const matches=useMatches(q,book.id,q===book.title);
+ const info=(b:Book)=>[b.author,b.publisher,b.year,b.isbn,...b.versions.map(v=>v.format.toUpperCase())].filter(Boolean).join(' · ');
  const merge=async(other:Book)=>{
   if(!await askConfirm('将《'+other.title+'》('+info(other)+') 合并到《'+book.title+'》？保留本书资料及双方文件、笔记和阅读记录。此操作不能直接撤销。'))return;
   setBusy(true);
@@ -69,6 +72,7 @@ export function AssociateVersion({book,onRefresh}:{book:Book;onRefresh:()=>void}
   catch(e){notify((e as Error).message);}finally{setBusy(false);}
  };
  return <section className="pro-merge"><p>保留《{book.title}》 · {info(book)}</p>
+  <p>默认按 ISBN 或规范化书名查找。请核对作者、译者、出版社和版次，确认是同一作品后再合并。</p>
   <input aria-label="搜索要关联的记录" placeholder="书名、作者或 ISBN" type="search" value={q} onChange={e=>setQ(e.target.value)}/>
   {matches?.error||(!q.trim()?null:!matches?'正在查找…':!matches.books.length?'未找到其他记录':matches.books.map(b=>
    <div key={b.id}><span>{b.title}<small>{info(b)}</small></span><button disabled={busy} onClick={()=>void merge(b)}>合并到本书</button></div>))}

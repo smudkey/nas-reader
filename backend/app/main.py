@@ -1,5 +1,6 @@
 import os,json,secrets,hashlib,hmac,time,threading,sqlite3,csv,io
 from pathlib import Path
+from .release import DESKTOP, PRODUCT_NAME
 from contextlib import asynccontextmanager
 from datetime import datetime,timezone,date,timedelta
 from urllib.parse import urlparse
@@ -28,7 +29,7 @@ class ReaderGZipMiddleware(GZipMiddleware):
         path=scope.get('path','')
         if scope['type']=='http' and (path.startswith('/api/versions/') and path.endswith('/file')
                                       or path.startswith('/api/books/') and path.endswith('/cover')
-                                      or path in ('/api/backup/download','/api/restore/previous')):
+                                      or path in ('/api/backup/download','/api/backup/task/file','/api/restore/previous')):
             await self.app(scope,receive,send)
         else:await super().__call__(scope,receive,send)
 
@@ -51,7 +52,7 @@ def create_app(data_dir=None,library_roots=None,start_worker=True):
     if bootstrap.is_file():
         value=bootstrap.read_text(encoding='utf-8')
         if not store.one('SELECT id FROM users LIMIT 1'):
-            if len(value)<12:raise RuntimeError('安装密码至少需要 12 个字符，请在飞牛应用设置中重新配置')
+            if len(value)<12:raise RuntimeError('本机书库密码至少需要 12 个字符。' if DESKTOP else '安装密码至少需要 12 个字符，请在飞牛应用设置中重新配置')
             store.run('INSERT INTO users VALUES(?,?)',('admin',password_hash(value)))
         bootstrap.unlink()
     stop=threading.Event()
@@ -64,13 +65,17 @@ def create_app(data_dir=None,library_roots=None,start_worker=True):
         yield
         stop.set()
         if thread:thread.join(2)
-    app=FastAPI(title='NAS 书库',lifespan=lifespan,docs_url=None,redoc_url=None)
+    app=FastAPI(title=PRODUCT_NAME,lifespan=lifespan,docs_url=None,redoc_url=None)
     app.add_middleware(ReaderGZipMiddleware,minimum_size=1000,compresslevel=4)
     accounts.add_accounts(app,store,password_hash)
     app.state.store=store;app.state.roots=roots
     backup_progress=backup_export.DownloadProgress()
+    app.include_router(backup_export.routes(store))
     from .mobile_sync import routes as mobile_routes
     app.include_router(mobile_routes(store, roots))
+    from .announcements import add_messages
+    add_messages(app,store)
+    message_library=store.one("SELECT value FROM mobile_state WHERE key='library'")['value']
     from .reader_parts import routes as reader_routes
     app.include_router(reader_routes(store, roots))
     from .catalog import routes as catalog_routes
@@ -84,7 +89,7 @@ def create_app(data_dir=None,library_roots=None,start_worker=True):
     def safe_path(path):
         p=Path(path).resolve()
         if not any(p.is_relative_to(r) for r in roots+[store.root/'uploads',store.root/'derived']):raise HTTPException(403,'文件不在已授权目录')
-        if not p.is_file():raise HTTPException(404,'原文件暂不可访问，请检查 NAS 挂载并重新扫描')
+        if not p.is_file():raise HTTPException(404,'找不到原文件，请确认所在磁盘已连接，然后重新扫描文件夹。' if DESKTOP else '原文件暂不可访问，请检查 NAS 挂载并重新扫描')
         return p
     def directory_path(path):
         raw=str(path)
@@ -98,8 +103,8 @@ def create_app(data_dir=None,library_roots=None,start_worker=True):
         try:
             p=candidate.resolve()
             if not any(p.is_relative_to(r) for r in roots):
-                raise HTTPException(403,'该路径不在已配置的根目录内，请检查 NAS 应用的目录设置和读取授权。')
-            if not p.is_dir():raise HTTPException(404,'目录不存在或无权访问，请检查 NAS 挂载并重新扫描')
+                raise HTTPException(403,'此路径不在已选文件夹中，请通过「添加 → 扫描文件夹」重新选择。' if DESKTOP else '该路径不在已配置的根目录内，请检查 NAS 应用的目录设置和读取授权。')
+            if not p.is_dir():raise HTTPException(404,'文件夹不存在或无法访问，请检查磁盘连接和读取权限。' if DESKTOP else '目录不存在或无权访问，请检查 NAS 挂载并重新扫描')
         except (OSError,RuntimeError):
             raise HTTPException(403,'无法打开目录，请检查路径和读取权限。')
         return p
@@ -174,7 +179,7 @@ def create_app(data_dir=None,library_roots=None,start_worker=True):
             if context is not None:accounts.current_reader.reset(context)
         response.headers['X-Content-Type-Options']='nosniff'
         response.headers['Referrer-Policy']='same-origin'
-        response.headers['Content-Security-Policy']="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' blob: 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob:; connect-src 'self' blob:; worker-src 'self' blob:; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self'"
+        response.headers['Content-Security-Policy']="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' blob: 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob:; connect-src 'self' blob: https://raw.githubusercontent.com/smudkey/nas-reader/main/frontend/src/announcements.json; worker-src 'self' blob:; frame-src 'self' blob:; object-src 'none'; base-uri 'self'; frame-ancestors 'self'"
         if path.startswith('/api/'):
             if not (path.startswith('/api/books/') and path.endswith('/cover') and response.headers.get('Cache-Control')=='private, no-cache'):
                 response.headers['Cache-Control']='no-store'
@@ -208,7 +213,7 @@ def create_app(data_dir=None,library_roots=None,start_worker=True):
         session=accounts.session(store,hashlib.sha256(token.encode()).hexdigest()) if token else None
         result={'needs_setup':not bool(store.one('SELECT id FROM users LIMIT 1')),'authenticated':bool(session)}
         if session:
-            result.update(username=session['user_id'],role='admin' if session['user_id']=='admin' else 'reader')
+            result.update(username=session['user_id'],library=session['library'] or message_library,role='admin' if session['user_id']=='admin' else 'reader')
         return result
     @app.post('/api/auth/setup')
     def setup(body:dict,request:Request):
@@ -223,7 +228,7 @@ def create_app(data_dir=None,library_roots=None,start_worker=True):
         peer=request.client.host if request.client else ''
         hostname=urlparse('http://'+request.headers.get('host','')).hostname
         if peer not in ['127.0.0.1','::1'] or hostname not in ['127.0.0.1','localhost','::1'] or any(h in request.headers for h in ['x-forwarded-for','forwarded','x-forwarded-host']):
-            raise HTTPException(403,'远程访问请使用 NAS 数据目录中的首次设置码')
+            raise HTTPException(403,'请从本机打开书香纳馆，完成首次设置。' if DESKTOP else '远程访问请使用 NAS 数据目录中的首次设置码')
         if store.one('SELECT id FROM users LIMIT 1'):raise HTTPException(409,'初始化已完成，请登录')
         return {'token':token_file.read_text().strip()}
     @app.post('/api/auth/login')
@@ -303,6 +308,9 @@ def create_app(data_dir=None,library_roots=None,start_worker=True):
         with store.db() as d:
             d.execute('BEGIN IMMEDIATE')
             if not d.execute('SELECT 1 FROM books WHERE id=?',(bid,)).fetchone():raise HTTPException(404,'图书不存在')
+            if fields.get('topic'):
+                from .topics import require_topic
+                require_topic(d,fields['topic'])
             if fields.get('status')=='finished':record_completion(d,bid)
             if fields:
                 if not accounts.current_reader.get():fields['updated']=now()
@@ -314,6 +322,7 @@ def create_app(data_dir=None,library_roots=None,start_worker=True):
         book(bid);other=body.get('other_id');book(other)
         if other==bid:raise HTTPException(400,'请选择另一条图书记录')
         with store.db() as d:
+            d.execute("UPDATE books SET topic=(SELECT topic FROM books WHERE id=?) WHERE id=? AND topic=''",(other,bid))
             for table in ['versions','notes','intervals','exposures','reading_completions']:d.execute(f'UPDATE {table} SET book_id=? WHERE book_id=?',(bid,other))
             d.execute('UPDATE wishlist SET book_id=? WHERE book_id=?',(bid,other))
             d.execute('UPDATE OR IGNORE manual_covers SET book_id=? WHERE book_id=?',(bid,other))
@@ -393,6 +402,12 @@ def create_app(data_dir=None,library_roots=None,start_worker=True):
         if not v:raise HTTPException(404,'版本不存在')
         try:check_indexed_source(store,v,roots)
         except VersionFileError as e:v['available']=False;v['error']=e.detail
+        if v['available'] and not v['text_pages'] and v['format'] in ('md','markdown','txt'):
+            from .library import rebuild_missing_pages
+            try:
+                rebuild_missing_pages(store,v,version_file(store,v,roots))
+                v=store.one('SELECT * FROM versions WHERE id=?',(vid,))
+            except VersionFileError as e:v['available']=False;v['error']=e.detail
         result={'version':v}
         if limit is None:
             result['sections']=store.rows('SELECT n,title,text FROM pages WHERE version_id=? ORDER BY n',(vid,))
@@ -407,25 +422,32 @@ def create_app(data_dir=None,library_roots=None,start_worker=True):
             marker=initial_fence(store,v,start)
             if marker:result['sections'][0]['fenceStart']=marker
         if structure:
-            from .structure import layout_source_key, queue_layout
-            result['layout_pending']=queue_layout(store,v) if not start else False
-            keys=(vid,layout_source_key(v),v['hash'])
+            from .structure import LAYOUT_REVISION, layout_source_key, queue_layout
+            key=layout_source_key(v)
+            # Resumed books may open halfway through an older layout.
+            stale_layout=v['format'] in ('pdf','epub') and start and not store.one(
+                'SELECT 1 FROM layouts WHERE version_id=? AND source_hash=?',(vid,key))
+            result['layout_pending']=queue_layout(store,v) if not start or stale_layout else False
+            keys=(vid,key,v['hash'],f"{v['hash']}:layout-{LAYOUT_REVISION}",f"{v['hash']}:layout-3",f"{v['hash']}:layout-4")
             if limit is not None:
                 with store.db() as db:
-                    where=' FROM layouts WHERE version_id=? AND source_hash IN (?,?)'
+                    where=' FROM layouts WHERE version_id=? AND source_hash IN (?,?,?,?,?)'
                     layout={'sections':{}}
-                    if not start:
-                        outline=db.execute("SELECT json_extract(value,'$.outline')"+where,keys).fetchone()
-                        layout['outline']=json.loads(outline[0]) if outline and outline[0] else []
+                    meta=db.execute("""SELECT json_extract(value,'$.typography'),
+                        CASE WHEN ?=0 THEN json_extract(value,'$.outline') END"""+where,(start,*keys)).fetchone()
+                    if meta:
+                        if meta[0]:layout['typography']=json.loads(meta[0])
+                        if meta[1]:layout['outline']=json.loads(meta[1])
                     rows=db.execute("""SELECT j.key,j.value FROM layouts,json_each(layouts.value,'$.sections') j
-                        WHERE version_id=? AND source_hash IN (?,?) AND CAST(j.key AS INTEGER) BETWEEN ? AND ?""",
+                        WHERE version_id=? AND source_hash IN (?,?,?,?,?) AND CAST(j.key AS INTEGER) BETWEEN ? AND ?""",
                         (*keys,start,start+limit-1))
                     layout['sections']={r[0]:json.loads(r[1]) for r in rows}
             else:
-                cached=store.one('SELECT value FROM layouts WHERE version_id=? AND source_hash IN (?,?)',keys)
+                cached=store.one('SELECT value FROM layouts WHERE version_id=? AND source_hash IN (?,?,?,?,?)',keys)
                 layout=cached['value'] if cached else {}
             for section in result['sections']:section['structure']=layout.get('sections',{}).get(str(section['n']),[])
             result['outline']=layout.get('outline',[])
+            if layout.get('typography'):result['typography']=layout['typography']
         if accounts.current_reader.get():redact_source(v)
         return result
     @app.get('/api/versions/{vid}/ocr')
@@ -525,6 +547,10 @@ def create_app(data_dir=None,library_roots=None,start_worker=True):
         saved=d.execute("SELECT value FROM preferences WHERE key='shelf_order'").fetchone()
         order=json.loads(saved['value']) if saved else []
         ranks={sid:i for i,sid in enumerate(order)}
+        # Hide only the retired system queue; preserve its records and other lists.
+        legacy=d.execute("SELECT value FROM preferences WHERE key='catalog:next'").fetchone()
+        if legacy:
+            rows=[s for s in rows if s['id']!=legacy[0] or s['name']!='下一本']
         return sorted(rows,key=lambda s:ranks.get(s['id'],len(ranks)))
     @app.get('/api/shelves')
     def shelves():
@@ -674,7 +700,7 @@ def create_app(data_dir=None,library_roots=None,start_worker=True):
             strategy=body.get('strategy','incremental')
             if strategy not in ('incremental','full'):
                 raise HTTPException(422,'扫描策略无效')
-            if not roots:raise HTTPException(400,'尚未授权 NAS 文档根目录，请先到飞牛应用设置中配置')
+            if not roots:raise HTTPException(400,'请先点「添加 → 扫描文件夹」选择本机藏书位置。' if DESKTOP else '尚未授权 NAS 文档根目录，请先到飞牛应用设置中配置')
             if directory is not None and (not isinstance(directory,str) or not store.one('SELECT id FROM directories WHERE id=?',(directory,))):
                 raise HTTPException(404,'扫描目录不存在，请刷新设置')
             if not store.one('SELECT id FROM directories LIMIT 1'):
@@ -766,7 +792,7 @@ def create_app(data_dir=None,library_roots=None,start_worker=True):
         try:
             for c in sorted(p.iterdir(),key=lambda x:x.name.casefold()):
                 if c.is_dir() and not c.name.startswith('.') and any(c.resolve().is_relative_to(r) for r in roots):children.append({'name':c.name,'path':str(c),'display_path':display_path(c)})
-        except (OSError,RuntimeError):raise HTTPException(403,'无法浏览此目录，请检查飞牛目录授权')
+        except (OSError,RuntimeError):raise HTTPException(403,'无法打开此文件夹，请检查本机读取权限。' if DESKTOP else '无法浏览此目录，请检查飞牛目录授权')
         parent=str(p.parent) if any(p.parent.is_relative_to(r) for r in roots) else None
         return {'path':str(p),'display_path':display_path(p),'parent':parent,'directories':children}
     @app.get('/api/directories')
@@ -791,16 +817,16 @@ def create_app(data_dir=None,library_roots=None,start_worker=True):
     @app.delete('/api/directories/{did}')
     def delete_directory(did:str):store.run('DELETE FROM directories WHERE id=?',(did,));return {'ok':True,'detail':'已移除扫描目录，原文件、图书记录与笔记均保留'}
     @app.get('/api/backup')
-    def backup():return backup_export.snapshot(store)
+    def backup(items:str|None=None):return backup_export.snapshot(store,backup_export.parse_items(items))
     @app.get('/api/backup/download')
-    def download_backup(request:Request,attempt:str|None=Query(None,pattern='^[a-f0-9]{32}$')):
+    def download_backup(request:Request,items:str|None=None,attempt:str|None=Query(None,pattern='^[a-f0-9]{32}$')):
         progress=backup_progress.begin(request.state.session_hash,attempt) if attempt else None
-        return backup_export.download(store,progress)
+        return backup_export.download(store,progress,backup_export.parse_items(items))
     @app.get('/api/backup/download/status')
     def download_backup_status(request:Request,attempt:str=Query(pattern='^[a-f0-9]{32}$')):
         return backup_progress.status(request.state.session_hash,attempt)
     @app.post('/api/restore')
-    def restore(body:dict):
+    def restore(body:dict,items:str|None=None):
         if body.get('schema')!=1 or not isinstance(body.get('tables'),dict):raise HTTPException(400,'不支持此备份格式')
         def source_available(version):
             try:check_indexed_source(store,version,roots)
@@ -809,9 +835,9 @@ def create_app(data_dir=None,library_roots=None,start_worker=True):
         try:
             with store.db() as d:
                 d.execute('BEGIN IMMEDIATE')
-                result=library_backup.restore(d,body['tables'],source_available=source_available)
+                result=library_backup.restore(d,body['tables'],source_available=source_available,items=items)
         except library_backup.IdentityConflict as error:raise HTTPException(409,str(error))
-        except (ValueError,TypeError,sqlite3.Error):raise HTTPException(400,'备份内容不完整，未导入；请检查文件')
+        except (ValueError,TypeError,KeyError,AttributeError,sqlite3.Error):raise HTTPException(400,'备份内容不完整，未导入；请检查文件')
         return {'ok':True,**result,'detail':'已合并恢复，相同原文件已复用；原书文件需保持在授权目录'}
     @app.post('/api/backup/duplicates/preview')
     def preview_backup_duplicates(body:dict):

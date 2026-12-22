@@ -1,3 +1,4 @@
+import {desktop,productName} from './desktop';
 import {facetValues} from './catalogFacets';
 import {useEffect,useState} from 'react';
 import {api,duration,wordLabel,saveFile,notify,type Stats} from './api';
@@ -64,18 +65,18 @@ export default function Statistics({bookId,counts,fetchStats}:Props){
  return <section className={'reading-report '+(fetchStats?'nas-mobile-report':bookId?'book-statistics':'page statistics')}>
   {fetchStats?<ReadingReview fetchStats={fetchStats}/>:<div className="page-heading"><h1>{bookId?'本书阅读统计':'阅读统计'}</h1>
    <div className="report-actions">{!bookId&&<ReadingReview/>}<button disabled={!data} onClick={exportCsv}>导出明细</button></div></div>}
-  {counts&&<p className="report-size">NAS 书库　<strong>{counts.books} 本图书</strong>　{counts.files} 个文件{counts.archives?'　'+counts.archives+' 个归档':''}</p>}
+  {counts&&<p className="report-size">{productName}　<strong>{counts.books} 本图书</strong>　{counts.files} 个文件{counts.archives?'　'+counts.archives+' 个归档':''}</p>}
   <div className="report-periods" role="group" aria-label="统计日期范围">{presets.map(([id,label])=>
    <button key={id} aria-pressed={period===id} onClick={()=>choose(id)}>{label}</button>)}</div>
   {period==='custom'&&<div className="date-range"><label>开始日期<input type="date" value={start} onChange={e=>setStart(e.target.value)}/></label>
    <label>结束日期<input type="date" value={end} onChange={e=>setEnd(e.target.value)}/></label></div>}
   {error?<p role="alert" className="error">{error} <button onClick={()=>setRetry(n=>n+1)}>重试</button></p>:!data?<Loading/>:<>
-   <p className="report-scope">NAS 记录　{data.start} 至 {data.end}　北京时间</p>
+   <p className="report-scope">书库记录　{data.start} 至 {data.end}　北京时间</p>
    <div className="kpis">{[['阅读时长',duration(data.seconds)],['阅读天数',data.days+' 天'],
     bookId?['日均时长',duration(data.seconds/Math.max(1,data.days))]:['读过图书',data.books+' 本'],['新增字数（估算）',wordLabel(data.words)]].map(([label,value])=>
     <div key={label}><span>{label}</span><strong>{value}</strong></div>)}</div>
    {data.longest!==undefined&&<Insights data={data} single={!!bookId}/>}
-   {data.seconds===0?<Empty title="这段时间没有阅读记录"><p>可切换日期范围，或在手机端查看本机统计。</p></Empty>:<>
+   {data.seconds===0?<Empty title="这段时间没有阅读记录"><p>{desktop?'请选择其他日期范围，或打开一本书开始阅读。':'可切换日期范围，或在手机端查看本机统计。'}</p></Empty>:<>
     <div className="chart-grid"><section><div className="section-heading"><h2>阅读时长趋势</h2>
      {Object.keys(data.daily).length<=366&&<button onClick={()=>setCalendar(!calendar)}>{calendar?'折线趋势':'阅读日历'}</button>}</div>
      {calendar?<div className="calendar">{Object.entries(data.daily).map(([day,seconds])=>
@@ -116,7 +117,7 @@ function Insights({data,single}:{data:Stats;single:boolean}){
    {!single&&data.seconds>0&&<div className="pro-ranking">{(['author','tag'] as const).map(kind=>
     <div key={kind}><h3>{kind==='author'?'常读作者':'常读分类'}</h3>{rank(kind).map(([name,time])=>
      <p key={name}><span>{name}</span><strong>{duration(time)}</strong></p>)}</div>)}</div>}
-   <p>读完按 NAS 记录完成的日期去重，升级前没有时间的记录不补算。新增笔记含书签和划线。{!single&&'合著或多个标签分别计入对应时长。'}</p>
+   <p>读完按书库记录完成的日期去重，升级前没有时间的记录不补算。新增笔记含书签和划线。{!single&&'合著或多个标签分别计入对应时长。'}</p>
   </details>
  </section>;
 }

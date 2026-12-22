@@ -1,3 +1,4 @@
+import {desktop} from './desktop';
 import {useEffect,useRef,useState} from 'react';
 import {BookOpenText,ChevronRight,Search} from 'lucide-react';
 import {api,go} from './api';
@@ -44,7 +45,7 @@ export default function PassageSearch({scope='NAS',initial,search=remote,onOpen}
  };
  return <>
   <button type="button" className="open-passages" aria-label="全文检索" title="全文检索" onClick={show}><BookOpenText size={17} aria-hidden="true"/>全文</button>
-  {open&&createPortal(<Dialog title={scope+' 全文检索'} className="discovery-dialog" onClose={close}>
+  {open&&createPortal(<Dialog title={desktop?'书库全文检索':scope+' 全文检索'} className="discovery-dialog" onClose={close}>
    <form className="passage-form" onSubmit={e=>{e.preventDefault();void find(text);}}>
     <input aria-label="正文关键词" maxLength={120} type="search" placeholder="输入要查找的原文" autoFocus value={text} onChange={e=>setText(e.target.value)}/>
     <button className="primary" disabled={!text.trim()}><Search size={16}/>搜索</button>

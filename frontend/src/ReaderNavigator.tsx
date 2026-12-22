@@ -1,5 +1,5 @@
-import {useRef} from 'react';
-import {Bookmark,List,NotebookPen,Search,X} from 'lucide-react';
+import {useLayoutEffect,useRef} from 'react';
+import {Bookmark,List,LocateFixed,NotebookPen,Search,X} from 'lucide-react';
 import {IconButton} from './components';
 import type {Note} from './api';
 
@@ -14,9 +14,31 @@ type Props={tab:ReaderNavTab;onTab:(next:ReaderNavTab)=>void;onClose:()=>void;
 
 export default function ReaderNavigator({tab,onTab,onClose,entries,query,onQuery,results,activeIndex,searching,searchError,onMatch,canReturn,onReturn,notes,onAddNote,onJump,onEdit}:Props){
  const bar=useRef<HTMLDivElement>(null);
+ const scroller=useRef<HTMLDivElement>(null);
+ const current=useRef<HTMLButtonElement>(null);
+ const chapterKey=tab==='toc'?entries.find(item=>item.active)?.key:undefined;
+ function centerChapter(){
+  const box=scroller.current,row=current.current;
+  if(!box||!row)return;
+  // Scroll only the directory, never the reader or its outer WebView.
+  box.scrollTop=row.offsetTop-(box.clientHeight-row.offsetHeight)/2;
+ }
+ useLayoutEffect(()=>{
+  const box=scroller.current,row=current.current;
+  if(chapterKey===undefined||!box||!row)return;
+  centerChapter();
+  if(typeof ResizeObserver==='undefined')return;
+  const observer=new ResizeObserver(centerChapter);
+  observer.observe(box);observer.observe(row);
+  return()=>observer.disconnect();
+ },[chapterKey]);
  const list=notes.filter(note=>tab==='bookmarks'?note.kind==='bookmark':note.kind!=='bookmark');
  return <aside className="reader-panel toc-panel reader-navigator" aria-label="阅读导航">
-  <div className="section-heading"><h2>阅读导航</h2><IconButton label="关闭面板" onClick={onClose}><X size={18}/></IconButton></div>
+  <div className="section-heading">
+   <h2>阅读导航</h2>
+   {chapterKey!==undefined&&<IconButton label="定位当前章节" onClick={centerChapter}><LocateFixed size={18}/></IconButton>}
+   <IconButton label="关闭面板" onClick={onClose}><X size={18}/></IconButton>
+  </div>
   <div ref={bar} className="reader-nav-tabs" role="tablist" aria-label="本书导航" onKeyDown={event=>{
    const index=tabs.findIndex(([id])=>id===tab);
    const target=event.key==='ArrowRight'?(index+1)%tabs.length:event.key==='ArrowLeft'?(index+tabs.length-1)%tabs.length:event.key==='Home'?0:event.key==='End'?tabs.length-1:-1;
@@ -24,8 +46,8 @@ export default function ReaderNavigator({tab,onTab,onClose,entries,query,onQuery
   }}>
    {tabs.map(([id,label,Icon])=><button type="button" key={id} role="tab" id={'reader-nav-'+id} aria-controls="reader-nav-content" aria-selected={tab===id} tabIndex={tab===id?0:-1} onClick={()=>onTab(id)}><Icon size={16} aria-hidden="true"/>{label}</button>)}
   </div>
-  <div id="reader-nav-content" role="tabpanel" aria-labelledby={'reader-nav-'+tab} className="reader-nav-content">
-   {tab==='toc'&&<div className="chapter-list">{entries.map(item=><button key={item.key} data-outline-level={item.level} style={{paddingInlineStart:10+(item.level-1)*12}} className={item.active?'active':''} aria-current={item.active?'location':undefined} onClick={item.open}><span>{item.label}</span></button>)}</div>}
+  <div key={tab} ref={scroller} id="reader-nav-content" role="tabpanel" aria-labelledby={'reader-nav-'+tab} className="reader-nav-content">
+   {tab==='toc'&&<div className="chapter-list">{entries.map(item=><button key={item.key} ref={item.active?current:undefined} data-outline-level={item.level} style={{paddingInlineStart:10+(item.level-1)*12}} className={item.active?'active':''} aria-current={item.active?'location':undefined} onClick={item.open}><span>{item.label}</span></button>)}</div>}
    {tab==='search'&&<>
     <input type="search" aria-label="搜索本书内容" placeholder="输入关键词" maxLength={160} value={query} onChange={event=>onQuery(event.target.value)}/>
     <div className="reader-search-status"><small role="status">{searching?'正在搜索…':searchError?'暂时无法搜索原书，请重试。':!query.trim()?'按段落查找本书内容':results.length>=300?'显示前 300 处命中':results.length?'找到 '+results.length+' 处':'没有找到匹配的文字'}</small>{canReturn&&<button className="text-button" onClick={onReturn}>返回原阅读位置</button>}</div>

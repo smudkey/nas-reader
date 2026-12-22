@@ -2,7 +2,7 @@ export function pendingPages(content,attempted,start,end){
  const done=new Set(attempted),pages=[];
  for(let page=start;page<=Math.min(end,content.sections.length);page++){
   const section=content.sections[page-1];
-  if(!done.has(page)&&section?.pdfTextState!=='blank'&&(section?.pdfTextState==='pending'||!section?.text?.trim()))pages.push(page);
+  if(!done.has(page)&&section?.pdfTextState!=='blank'&&section?.pdfTextState!=='image'&&(section?.pdfTextState==='pending'||!section?.text?.trim()))pages.push(page);
  }
  return pages;
 }

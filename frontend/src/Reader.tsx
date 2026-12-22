@@ -1,9 +1,15 @@
+import {desktop} from './desktop';
+import {useInterface} from './interfaceState';
+import {EditorButton} from './HomeEditor';
+import {tools as readerTools} from './interfaceProfile';
+import {Columns2,Ellipsis,RectangleVertical,Search as SearchIcon} from 'lucide-react';
 import {useAdmin} from './account';
 import {ReaderTable} from './ReaderTable';
 import type {SheetTarget} from './markdownBook';
+import {prepareFont} from './readerFonts';
 import {ReaderTypography} from './ReaderTypography';
 import {markdownAnchors} from './markdownLinks';
-import {textIndexStyles} from './textIndexProfile';
+import {layoutPreferences,textIndexStyles} from './textIndexProfile';
 import {tableData} from './textPageLayout';
 import {pdfScreen,pdfScreenLabel} from './pdfLayout';
 import {anchorWithContext,recoverAnchor} from './readingAnchor';
@@ -12,13 +18,16 @@ import {ArrowLeft,Bookmark,RotateCcw,List,Volume2,NotebookPen,Settings,ChevronLe
 import {api as onlineApi,askConfirm,go,notify,run,type Book,type Note,type Content,type Preferences,type Job} from './api';
 import {activityClock,activityDelivery,readingId} from './readingActivity';
 import {webProgress,type Snapshot} from './webProgress';
+import {readingChunk} from './readerParts';
 import {openingWindow} from './contentWindow';
-import {useInlineFigures} from './useInlineFigures';
+import {hitFigure,useInlineFigures} from './useInlineFigures';
+import {useEpubFigures} from './useEpubFigures';
+import EpubImagePreview from './EpubImagePreview';
 import {useReadingWindow} from './useReadingWindow';
 import {browserIndex,windowSignature} from './readerCache';
 import {IconButton,Dialog,Loading} from './components';
-import {bindReadingTouch,createReadingInput,readingShortcut,noteReadingTarget,readerChromeState,readingSwipeAllowed,type ReadingGesture} from './readerNavigation';
-import {readingPaperWidth,textSize,TEXT_SIZE_MIN,TEXT_SIZE_MAX,TEXT_SIZE_DEFAULT,TEXT_WIDTH_DEFAULT} from './readerZoom';
+import {bindReadingTouch,createReadingInput,currentChapterIndex,readingShortcut,noteReadingTarget,readerChromeState,readingSwipeAllowed,type ReadingGesture} from './readerNavigation';
+import {textSize,TEXT_SIZE_MIN,TEXT_SIZE_MAX,TEXT_SIZE_DEFAULT,TEXT_WIDTH_DEFAULT} from './readerZoom';
 import {createPreferenceQueue} from './preferenceQueue';
 import {observeReaderInsets,observeReaderKeyboard} from './readerInsets';
 import {textIndexSource,type TextIndexStore} from './textIndexProfile';
@@ -30,7 +39,7 @@ import type {TextOutlineItem} from './textStructure';
 import {analyseText,prepareLocalText} from './readerAnalysis';
 import ReaderNavigator,{type ReaderNavTab} from './ReaderNavigator';
 import {type TextMatch,type EpubMatch} from './readerSearch';
-import {adaptiveColumns,adaptivePaperWidth,type EpubLayout,type ReaderColumns} from './readerLayout';
+import {readerPaper,type EpubLayout,type ReaderColumns} from './readerLayout';
 import {useReaderSpeech} from './readerSpeech';
 import type {SpeakReadingChunk} from './readingSpeechSession';
 import type {ListReadingVoices} from './readingVoices';
@@ -47,7 +56,7 @@ const PdfPage=lazy(()=>import('./PdfPage'));
 const EpubPage=lazy(()=>import('./EpubPage'));
 const defaults:Preferences={epubColors:'reader',chapterPage:false,runningHead:false,fontWeight:400,paragraphSpacing:1,letterSpacing:.012,paperEffect:'soft',chapterInfo:'off',fontSize:20,lineHeight:1.75,margin:28,theme:'light',font:'serif',idle:5,tapToTurn:true,swipeToTurn:true,textWidth:TEXT_WIDTH_DEFAULT,textWidthMode:'auto',readingColumns:'auto',epubTypography:'publisher',pdfFit:'width',pdfCrop:false};
 const layoutChoices=[['auto','自动'],[1,'单栏'],[2,'双栏']] as const;
-const mobileReaderQuery='(max-width:760px), (pointer:coarse)';
+const mobileReaderQuery=desktop?'not all':'(max-width:760px), (pointer:coarse)';
 const mobileImmersiveKey='nas-reader:mobile-immersive';
 const sendActivity=activityDelivery(event=>onlineApi('/activity','POST',event));
 type SelectionData={quote:string;anchor:any};
@@ -58,8 +67,10 @@ type Restore={top?:number;bottom?:boolean;ratio?:number;paragraph?:number};
 type LocalOcr=(range:{start:number;end:number;onProgress:(message:string)=>void})=>Promise<Content>;
 
 export default function Reader({book,versionId,returnLabel,onExit,onChange,shelfReading,transport,localFile,localOcr,requestBackgroundOcr,offlineKey,setNativeFullscreen,setNativeKeepScreenOn,speakNativeChunk,listNativeVoices,textIndex,registerExitSave,onBookInfo,onAcceptPreview}:{returnLabel?:string;onAcceptPreview?:()=>void;onBookInfo?:()=>void;book:Book;versionId:string;onExit:()=>void;onChange:()=>void;shelfReading?:ShelfReading;transport?:typeof onlineApi;localFile?:string;localOcr?:LocalOcr;requestBackgroundOcr?:(page:number)=>void;offlineKey?:string;setNativeFullscreen?:(fullscreen:boolean)=>Promise<unknown>;setNativeKeepScreenOn?:NativeKeepScreenOn;speakNativeChunk?:SpeakReadingChunk;listNativeVoices?:ListReadingVoices;registerExitSave?:(save:()=>Promise<unknown>)=>()=>void;textIndex?:Omit<TextIndexStore,'source'>}){
+ const {ui,scope:fontScope}=useInterface();
+ const customTools=ui.mode==='advanced';
  const api=transport||onlineApi,offline=!!transport;
- const savedLabel=offline?'已保存到本机':'已保存到 NAS';
+ const savedLabel=offline||desktop?'已保存到本机':'已保存到 NAS';
  const [content,setContent]=useState<Content>();
  const partial=content?.windowStart!==undefined;
  const awaitingText=useRef<number|null>(null);
@@ -71,7 +82,7 @@ export default function Reader({book,versionId,returnLabel,onExit,onChange,shelf
  useLayoutEffect(()=>{if(panel!=='settings')setSettingsTab('常用');},[panel]);
  useLayoutEffect(()=>{if(settingsPanel.current)settingsPanel.current.scrollTop=0;},[settingsTab]);
  const [navTab,setNavTab]=useState<ReaderNavTab>('toc');
- const [stageWidth,setStageWidth]=useState(0);
+ const [{width:stageWidth,height:stageHeight},setStage]=useState({width:0,height:0});
  const [epubLayout,setEpubLayout]=useState<EpubLayout>('reflow');
  const [epubSpread,setEpubSpread]=useState(false);
  const speech=useReaderSpeech(()=>advanceSpokenPage(),panel==='listen',speakNativeChunk,listNativeVoices);
@@ -88,7 +99,7 @@ export default function Reader({book,versionId,returnLabel,onExit,onChange,shelf
   media.addEventListener('change',update);return()=>media.removeEventListener('change',update);
  },[]);
  const activeTheme=prefs.theme==='system'?(systemDark?'dark':'light'):prefs.theme;
- const preferenceDefaults=(value:Preferences)=>({...defaults,margin:matchMedia('(max-width:760px)').matches?22:28,...value,fontSize:textSize(value.fontSize??TEXT_SIZE_DEFAULT)});
+ const preferenceDefaults=(value:Preferences)=>({...defaults,...layoutPreferences(value,matchMedia('(max-width:760px)').matches)});
  const [selection,setSelection]=useState<HighlightSelection|null>(null);
  const [editor,setEditor]=useState<NoteEditor|null>(null);
  const [editorSaving,setEditorSaving]=useState(false);
@@ -97,7 +108,7 @@ export default function Reader({book,versionId,returnLabel,onExit,onChange,shelf
  const marking=useRef(new Map<string,Promise<Note>>());
  const [undoKey,setUndoKey]=useState('');
  const readPassage=useRef<()=>void>(()=>{});
- const [epubTarget,setEpubTarget]=useState('');
+ const [epubTarget,setEpubTarget]=useState<string|{summary:string}>('');
  const [epubFraction,setEpubFraction]=useState(0);
  const [epubAtEnd,setEpubAtEnd]=useState(false);
  const [epubScreen,setEpubScreen]=useState('');
@@ -119,9 +130,16 @@ export default function Reader({book,versionId,returnLabel,onExit,onChange,shelf
   const q=matchMedia('(max-width:1120px)'),resize=()=>setCompact(q.matches);
   q.addEventListener('change',resize);return()=>q.removeEventListener('change',resize);
  },[]);
+ const [footnote,setFootnote]=useState<{key:string;text:string;target:TextAnchor}>();
  const [tablePreview,setTablePreview]=useState<SheetTarget>();
  const [originalPreview,setOriginalPreview]=useState<number|null>(null);
  const [previewZoom,setPreviewZoom]=useState(1);
+ const [previewFit,setPreviewFit]=useState<'page'|'width'>('width');
+ const previewScroll=useRef<HTMLDivElement>(null);
+ useEffect(()=>{previewScroll.current?.scrollTo(0,0);},[originalPreview,previewFit]);
+ const previewPage=(page:number)=>{
+  setPreviewFit(stageWidth>760?'page':'width');setPreviewZoom(1);setOriginalPreview(page);
+ };
  const [keepReadingAwake,setKeepReadingAwake]=useState(readingWakePreference);
  const [awake,setAwake]=useState(false);
  const [query,setQuery]=useState('');
@@ -156,16 +174,9 @@ export default function Reader({book,versionId,returnLabel,onExit,onChange,shelf
  const [chromeVisible,setChromeVisible]=useState(false);
  const [pageEditing,setPageEditing]=useState(false);
  const [layoutPercent,setLayoutPercent]=useState(0);
- const immersive=mobile?mobileImmersive:desktopImmersive;
  const [maximized,setMaximized]=useState(false);
- const systemFullscreen=maximized||(mobile&&immersive);
- useEffect(()=>{
-  if(setNativeFullscreen){void setNativeFullscreen(systemFullscreen).catch(()=>{});return;}
-  if(mobile&&!offline)window.dispatchEvent(new CustomEvent('nas-reader-fullscreen',{detail:systemFullscreen}));
- },[setNativeFullscreen,systemFullscreen,mobile,offline]);
- useEffect(()=>()=>{if(setNativeFullscreen)void setNativeFullscreen(false).catch(()=>{});
-  else if(!offline)window.dispatchEvent(new CustomEvent('nas-reader-fullscreen',{detail:false}));
- },[setNativeFullscreen,offline]);
+ // Fullscreen temporarily overrides the saved mobile reading mode.
+ const immersive=mobile?mobileImmersive&&!maximized:desktopImmersive;
  const [textLocation,setTextLocation]=useState<TextLocation>({anchor:{section:0,paragraph:0,offset:0},page:0,pages:1,fraction:0});
  const [textOutline,setTextOutline]=useState<TextOutlineItem[]>([]);
  const viewport=useRef<HTMLElement>(null);
@@ -189,7 +200,7 @@ export default function Reader({book,versionId,returnLabel,onExit,onChange,shelf
  const forwardFrom=useRef<string|null>(null);
  const cancelCompletion=()=>{forwardFrom.current=null;};
  const preferencesSave=useRef<ReturnType<typeof createPreferenceQueue<Preferences>>|null>(null);
- if(!preferencesSave.current)preferencesSave.current=createPreferenceQueue<Preferences>(patch=>api(specific.current?preferencePath:'/preferences','PATCH',patch),error=>notify(error instanceof Error?error.message:'阅读设置暂未保存，请检查与 NAS 的连接。'));
+ if(!preferencesSave.current)preferencesSave.current=createPreferenceQueue<Preferences>(patch=>api(specific.current?preferencePath:'/preferences','PATCH',patch),error=>notify(error instanceof Error?error.message:'阅读设置暂未保存，请稍后重试。'));
  const gesture=useRef(createReadingInput());
  const keyboardFocus=useRef(false);
  const readingPointer=useRef(false);
@@ -201,13 +212,18 @@ export default function Reader({book,versionId,returnLabel,onExit,onChange,shelf
  const remoteSearch=partial&&!offline&&!isEpub;
  const isText=!!content&&!isEpub&&!(isPdf&&mode==='original');
  useInlineFigures(viewport,!!isPdf&&isText,versionId,localFile);
+ const illustration=useEpubFigures(viewport,isText&&content?.version.format==='epub',versionId,localFile);
  const windowed=useReadingWindow({content,setContent,section,text:isText,originalPdf:!!isPdf&&!isText,directory:panel==='navigate',reader:textPages,position:textLocation,editing:pageEditing,offline});
  const [textMatches,setTextMatches]=useState<TextMatch[]>([]);
  useEffect(()=>{
   if(!loaded||!viewport.current)return;
   const element=viewport.current;
-  const resize=new ResizeObserver(()=>setStageWidth(element.clientWidth));
-  resize.observe(element);setStageWidth(element.clientWidth);
+  const measure=()=>{
+   const width=element.clientWidth,height=element.clientHeight;
+   setStage(last=>last.width===width&&last.height===height?last:{width,height});
+  };
+  const resize=new ResizeObserver(measure);
+  resize.observe(element);measure();
   return()=>resize.disconnect();
  },[loaded]);
  useEffect(()=>{
@@ -261,6 +277,16 @@ export default function Reader({book,versionId,returnLabel,onExit,onChange,shelf
   content.reflowRevision??0,content.sections.length,content.version.text_pages??0)}:undefined;
  const chrome=readerChromeState({mobile,immersive,maximized,visible:chromeVisible,busy:!!(panel||editor||ocrDialog||region||originalPreview)});
  const focusReading=chrome.focusMode;
+ const embeddedBars=!offline&&('NasReadingBars' in window||!!(window as Window&{webkit?:{messageHandlers?:{NasReadingBars?:unknown}}}).webkit?.messageHandlers?.NasReadingBars);
+ useEffect(()=>{
+  if(!chrome.systemFullscreen)return;
+  const apply=(full:boolean)=>{
+   if(setNativeFullscreen)void setNativeFullscreen(full).catch(()=>{});
+   else if(!offline)window.dispatchEvent(new CustomEvent('nas-reader-fullscreen',{detail:full}));
+  };
+  apply(true);
+  return()=>apply(false);
+ },[setNativeFullscreen,chrome.systemFullscreen,offline]);
  const canText=!!selected?.text.trim();
  const count=content?.sections.length||1;
  const textProgress=windowed.pages?windowed.here/Math.max(1,windowed.pages):section/count;
@@ -324,8 +350,8 @@ export default function Reader({book,versionId,returnLabel,onExit,onChange,shelf
   const partial=(event:Event)=>{
    const detail=(event as CustomEvent<{key:string;pages:number[]}>).detail;
    if(detail.key!==offlineKey)return;
-   const wanted=awaitingText.current;
-   if(wanted!==null&&detail.pages.includes(wanted+1)||Date.now()-applied>=800)refresh();
+   const wanted=awaitingText.current??current.current.section;
+   if(detail.pages.includes(wanted+1)||Date.now()-applied>=800)refresh();
    else{clearTimeout(timer);timer=setTimeout(refresh,Math.max(30,800-(Date.now()-applied)));}
   };
   window.addEventListener('offline-ocr',updated);
@@ -350,7 +376,7 @@ export default function Reader({book,versionId,returnLabel,onExit,onChange,shelf
      setContent(previous=>{
       if(!previous)return previous;
       const sections=previous.sections.slice();
-      for(const row of part.sections)if(row.text&&sections[row.n]&&!sections[row.n].unloaded)sections[row.n]={...sections[row.n],text:row.text};
+      for(const row of part.sections)if(row.text&&sections[row.n]&&!sections[row.n].unloaded)sections[row.n]={...sections[row.n],text:row.text,structure:row.text===sections[row.n].text?sections[row.n].structure:undefined};
       return {...previous,sections};
      });
     }
@@ -368,13 +394,14 @@ export default function Reader({book,versionId,returnLabel,onExit,onChange,shelf
   return()=>{active=false;clearTimeout(timer);};
  },[versionId,isPdf,offline,partial,nasOcr]);
  useEffect(()=>{
-  if(loaded&&isPdf&&mode==='original')requestBackgroundOcr?.(section+1);
- },[loaded,isPdf,mode,section,requestBackgroundOcr]);
+  if(loaded&&isPdf&&(mode==='original'||isText))requestBackgroundOcr?.(section+1);
+ },[loaded,isPdf,isText,mode,section,requestBackgroundOcr]);
  useEffect(()=>{
   const wanted=awaitingText.current;
   if(mode!=='original'||wanted===null||!content||ocrDialog||editor)return;
   if(section!==wanted){awaitingText.current=null;return;}
-  const available=content.sections[wanted]?.text.trim()?wanted:-1;
+  const currentPage=content.sections[wanted];
+  const available=currentPage?.text.trim()||currentPage?.pdfTextState==='image'?wanted:-1;
   if(available<0){
    if(!content.sections[wanted]?.unloaded&&!nasOcrLabel&&!requestBackgroundOcr){
     awaitingText.current=null;if(admin||localOcr)setOcrDialog(true);else notify('此文档需要管理员先完成文字识别');
@@ -405,6 +432,12 @@ export default function Reader({book,versionId,returnLabel,onExit,onChange,shelf
    if(offline)await api('/progress/'+versionId,'PUT',value);
    else if(await progressWriter.current!.save(value)){setSync('退出阅读后选择进度');return;}
    if(completed){markFinished();if(!manual)notify('已读到末尾，标为已读');}
+   if(desktop){
+    const chapter=state.resumeTitle;
+    if(chapter&&chapter!==book.title){
+     try{localStorage.setItem(fontScope+':chapter:'+versionId,JSON.stringify([state.section,chapter.slice(0,160)]));}catch{/* optional label */}
+    }
+   }
    setSync(savedLabel);
   }finally{if(completed)completionSaving.current=false;}
  };
@@ -442,7 +475,7 @@ export default function Reader({book,versionId,returnLabel,onExit,onChange,shelf
    const note=targetNote?(await notesRequest).find(item=>item.id===targetNote):undefined;
    const anchor=params.has('restart')?0:note?.anchor?.section??(note?.page?note.page-1:params.has('section')?Number(params.get('section')):position.textAnchor?.section??position.section??0);
    if(!live)throw new DOMException('阅读已关闭','AbortError');
-   return openingWindow(versionId,anchor,path=>api(path));
+   return openingWindow(versionId,anchor,path=>readingChunk(path,preparation.signal));
   };
   const readPreferences=async()=>{
    if(!offline){
@@ -454,7 +487,8 @@ export default function Reader({book,versionId,returnLabel,onExit,onChange,shelf
    }
    return api<Preferences>('/preferences').catch(()=>defaults);
   };
-  Promise.all([open(),snapshot,readPreferences()]).then(async ([c,saved,pr])=>{
+  const readyPreferences=readPreferences().then(async pr=>{await prepareFont(fontScope,pr.font);return pr;});
+  Promise.all([open(),snapshot,readyPreferences]).then(async ([c,saved,pr])=>{
    if(!live)return;
    progressWriter.current=saved.writer;
    let p=saved.position;
@@ -541,7 +575,7 @@ export default function Reader({book,versionId,returnLabel,onExit,onChange,shelf
     const jobs=await api<Job[]>('/jobs');if(!active)return;
     if(jobs.some(j=>j.type==='layout'&&j.version_id===versionId&&['queued','running'].includes(j.status))){timer=setTimeout(poll,2000);return;}
     const start=content.windowStart??0,end=content.windowEnd??content.sections.length;
-    const latest=await api<Content>('/versions/'+versionId+'/content?structure=true'+(partial?'&start='+start+'&limit='+(end-start):''));if(!active)return;
+    const latest=await readingChunk('/versions/'+versionId+'/content?structure=true'+(partial?'&start='+start+'&limit='+(end-start):''));if(!active)return;
     if(partial){
      const sections=content.sections.slice();
      for(const row of latest.sections)sections[row.n]=row;
@@ -639,7 +673,7 @@ export default function Reader({book,versionId,returnLabel,onExit,onChange,shelf
   };
  },[book.id,versionId,prefs.idle,loaded,offline]);
  useEffect(()=>{const query=matchMedia(mobileReaderQuery);const changed=()=>setMobile(query.matches);query.addEventListener('change',changed);return()=>query.removeEventListener('change',changed);},[]);
- useEffect(()=>{const changed=()=>{const full=!!document.fullscreenElement;setMaximized(full);setChromeVisible(!full);if(full)setPanel('');};document.addEventListener('fullscreenchange',changed);return()=>document.removeEventListener('fullscreenchange',changed);},[]);
+ useEffect(()=>{const changed=()=>{const full=!!document.fullscreenElement;setMaximized(full);setChromeVisible(!full&&!mobile);if(full)setPanel('');};document.addEventListener('fullscreenchange',changed);return()=>document.removeEventListener('fullscreenchange',changed);},[mobile]);
  useEffect(()=>{
   const pointer=()=>{keyboardFocus.current=false;readingPointer.current=true;},released=()=>{readingPointer.current=false;},key=()=>{keyboardFocus.current=true;};
   window.addEventListener('pointerdown',pointer,true);window.addEventListener('touchstart',pointer,{capture:true,passive:true});window.addEventListener('keydown',key,true);
@@ -709,7 +743,7 @@ export default function Reader({book,versionId,returnLabel,onExit,onChange,shelf
   if(mobile){
    setMobileImmersive(enabled);try{localStorage.setItem(mobileImmersiveKey,enabled?'on':'off');}catch{/* Embedded storage may be unavailable. */}
   }else setDesktopImmersive(enabled);
-  if(!enabled){
+  if(!enabled||mobile&&maximized){
    setMaximized(false);
    if(document.fullscreenElement)void document.exitFullscreen().catch(()=>{});
   }
@@ -718,9 +752,9 @@ export default function Reader({book,versionId,returnLabel,onExit,onChange,shelf
  const toggleImmersive=()=>{setImmersive(!immersive);viewport.current?.focus({preventScroll:true});};
  const toggleFullscreen=async()=>{
   if(document.fullscreenElement){await document.exitFullscreen();return;}
-  if(maximized){setMaximized(false);setChromeVisible(true);return;}
+  if(maximized){setMaximized(false);setChromeVisible(!mobile);return;}
   setMaximized(true);setChromeVisible(false);setPanel('');setSelection(null);window.getSelection()?.removeAllRanges();viewport.current?.focus({preventScroll:true});
-  if(!setNativeFullscreen&&document.fullscreenEnabled&&document.documentElement.requestFullscreen){try{await document.documentElement.requestFullscreen();}catch{/* Full-window reading remains available in embedded browsers. */}}
+  if(!setNativeFullscreen&&!embeddedBars&&document.fullscreenEnabled&&document.documentElement.requestFullscreen){try{await document.documentElement.requestFullscreen({navigationUI:'hide'});}catch{/* Full-window reading remains available in embedded browsers. */}}
  };
  const shortcut=(event:KeyboardEvent)=>{
   const target=event.target as Element|null;
@@ -742,7 +776,7 @@ export default function Reader({book,versionId,returnLabel,onExit,onChange,shelf
    void (async()=>{
     if(!exiting.current){
      try{await actions.current.persistPosition();onChange();}
-     catch{notify('阅读位置暂未保存，请检查与 NAS 的连接。');}
+     catch{notify('阅读位置暂未保存，请稍后重试。');}
     }
     const conflict=await writer.finish();
     if(conflict)window.dispatchEvent(new CustomEvent('reader-progress-choice',{detail:conflict}));
@@ -759,16 +793,17 @@ export default function Reader({book,versionId,returnLabel,onExit,onChange,shelf
  const handleGesture=(result:ReadingGesture|null)=>{
   const c=current.current;if(!result||c.panel||c.region||c.editor||c.ocrDialog||c.selection||document.querySelector('dialog[open]'))return;
   lastActivity.current=Date.now();
+  if(result.action==='figure'){previewPage(result.page);return;}
   if(result.action==='controls'){if(c.focusReading)setChromeVisible(value=>!value);return;}
   if(result.source==='swipe'&&!canSwipe())return;
   if(result.source==='swipe'||c.prefs.tapToTurn!==false)turn(result.action==='previous'?-1:1);
  };
  const canSwipe=()=>{const c=current.current;return !c.panel&&!c.region&&!c.editor&&!c.ocrDialog&&!c.selection&&!document.querySelector('dialog[open]')&&readingSwipeAllowed({enabled:c.prefs.swipeToTurn,pdfPanning:c.content?.version.format==='pdf'&&c.mode==='original'&&c.zoom>1,viewportScale:window.visualViewport?.scale});};
  const hasReadingSelection=()=>{const selected=window.getSelection();return !!selected?.toString().trim()&&!!viewport.current?.contains(selected.anchorNode)&&!selected.anchorNode?.parentElement?.closest('.text-page-measure');};
- const interactiveTarget=(target:EventTarget|null)=>!!(target as Element)?.closest?.('button,a,input,select,textarea,[contenteditable=true],.pdf-mark,.pdf-toolbar');
- const pointerSample=(event:ReactPointerEvent|ReactMouseEvent)=>({id:(event as ReactPointerEvent).pointerId??0,x:event.clientX,y:event.clientY,at:Date.now(),touch:(event as ReactPointerEvent).pointerType==='touch',button:event.button,selected:hasReadingSelection(),interactive:interactiveTarget(event.target)});
- const touchSample=(touch:Pick<Touch,'identifier'|'clientX'|'clientY'>,target:EventTarget|null)=>({id:touch.identifier,x:touch.clientX,y:touch.clientY,at:Date.now(),touch:true,selected:hasReadingSelection(),interactive:interactiveTarget(target)});
- const inputContext=()=>{const box=viewport.current?.getBoundingClientRect();return{left:box?.left||0,width:box?.width||0,blocked:false};};
+ const interactiveTarget=(target:EventTarget|null)=>!!(target as Element)?.closest?.('button:not(.inline-figure),a,input,select,textarea,[contenteditable=true],.pdf-mark,.pdf-toolbar');
+ const pointerSample=(event:ReactPointerEvent|ReactMouseEvent)=>({id:(event as ReactPointerEvent).pointerId??0,x:event.clientX,y:event.clientY,at:Date.now(),touch:(event as ReactPointerEvent).pointerType==='touch',button:event.button,selected:hasReadingSelection(),interactive:interactiveTarget(event.target),figure:event.type==='pointermove'?undefined:hitFigure(event.target,event.clientX,event.clientY)});
+ const touchSample=(touch:Pick<Touch,'identifier'|'clientX'|'clientY'>,target:EventTarget|null,moving=false)=>({id:touch.identifier,x:touch.clientX,y:touch.clientY,at:Date.now(),touch:true,selected:hasReadingSelection(),interactive:interactiveTarget(target),figure:moving?undefined:hitFigure(target,touch.clientX,touch.clientY)});
+ const inputContext=()=>{const box=viewport.current?.getBoundingClientRect();return{left:box?.left||0,width:box?.width||0,blocked:false,edgeTurns:current.current.prefs.tapToTurn!==false};};
  const pointerDown=(event:ReactPointerEvent)=>gesture.current.start('pointer',pointerSample(event));
  const pointerMove=(event:ReactPointerEvent)=>gesture.current.move('pointer',pointerSample(event));
  const pointerUp=(event:ReactPointerEvent)=>{
@@ -778,18 +813,35 @@ export default function Reader({book,versionId,returnLabel,onExit,onChange,shelf
  // that stream before foliate's host listeners so it shares our settings and
  // deduplication. Events from the inner document use EpubPage's own adapter.
  const touchStart=(event:TouchEvent)=>{if(isEpub)event.stopPropagation();for(const touch of Array.from(event.changedTouches))gesture.current.start('touch',touchSample(touch,event.target));};
- const touchMove=(event:TouchEvent)=>{if(isEpub)event.stopPropagation();let claimed=false;for(const touch of Array.from(event.changedTouches))if(gesture.current.move('touch',touchSample(touch,event.target),inputContext()))claimed=true;return claimed&&canSwipe();};
+ const touchMove=(event:TouchEvent)=>{if(isEpub)event.stopPropagation();let claimed=false;for(const touch of Array.from(event.changedTouches))if(gesture.current.move('touch',touchSample(touch,event.target,true),inputContext()))claimed=true;return claimed&&canSwipe();};
  const touchEnd=(event:TouchEvent)=>{if(isEpub)event.stopPropagation();for(const touch of Array.from(event.changedTouches))handleGesture(gesture.current.end('touch',touchSample(touch,event.target),inputContext()));};
  const touchCancel=(event:TouchEvent)=>{if(isEpub)event.stopPropagation();for(const touch of Array.from(event.changedTouches))gesture.current.cancel('touch',touch.identifier);};
  const nativeTouch=useRef({start:touchStart,move:touchMove,end:touchEnd,cancel:touchCancel});nativeTouch.current={start:touchStart,move:touchMove,end:touchEnd,cancel:touchCancel};
  useEffect(()=>{const target=viewport.current;if(target)return bindReadingTouch(target,{start:e=>nativeTouch.current.start(e),move:e=>nativeTouch.current.move(e),end:e=>nativeTouch.current.end(e),cancel:e=>nativeTouch.current.cancel(e)});},[loaded]);
  const linkIndex=useRef<ReturnType<typeof markdownAnchors>|null>(null);
  useEffect(()=>{linkIndex.current=null;},[content,windowed.map]);
+ const visitTextLink=(target:TextAnchor)=>{
+  cancelCompletion();
+  const home={mode,section,anchor:{...textTarget.current},scroll:0,part:pdfPart,cfi:''};
+  setLookingUp(true);setSearchHome(previous=>previous??home);windowed.locate(target,'start');
+ };
  const nativeClick=(event:ReactMouseEvent)=>{
+  const summary=(event.target as HTMLElement).closest<HTMLButtonElement>('button[data-epub-summary]');
+  if(summary&&isText&&content?.version.format==='epub'&&summary.dataset.label){
+   changeMode('epub');
+   setSection(Number(summary.dataset.epubSummary));
+   setEpubTarget({summary:summary.dataset.label});
+   return;
+  }
   const button=(event.target as HTMLElement).closest<HTMLButtonElement>('button.sheet-open');
   if(button){setTablePreview(tableData.get(button));return;}
   const original=(event.target as HTMLElement).closest<HTMLElement>('[data-original-page]');
-  if(original){setPreviewZoom(1);setOriginalPreview(Number(original.dataset.originalPage));return;}
+  // Pointer/touch ends have already resolved tap vs swipe and the
+  // painted bounds. Only keyboard/accessibility activation needs click.
+  if(original){
+   if(event.detail===0)previewPage(Number(original.dataset.originalPage));
+   return;
+  }
   const link=(event.target as HTMLElement).closest<HTMLAnchorElement>('a[data-book-link]');
   if(link){
    event.preventDefault();event.stopPropagation();
@@ -801,9 +853,9 @@ export default function Reader({book,versionId,returnLabel,onExit,onChange,shelf
     const links=linkIndex.current??=markdownAnchors(content.sections,windowed.map?.links);
     const item=links.get(label)??links.get(label.toLowerCase())??textOutline.find(h=>h.label===label);
     if(item){
-     cancelCompletion();
-     const home={mode,section,anchor:{...textTarget.current},scroll:0,part:pdfPart,cfi:''};
-     setLookingUp(true);setSearchHome(previous=>previous??home);windowed.locate(item,'start');
+     const note=label.startsWith('fn-')&&textPages.current?.footnote(item);
+     if(note)setFootnote({key:label.slice(3),text:note,target:item});
+     else visitTextLink(item);
     }else notify(label.startsWith('fn-')?'没有找到对应的脚注。':'没有找到链接对应的章节。');
    }else run(copyPassage(href).then(()=>notify('已复制外部链接。')));
    return;
@@ -905,6 +957,7 @@ export default function Reader({book,versionId,returnLabel,onExit,onChange,shelf
    await preferencesSave.current!.flush();
    const next=!specific.current;
    const saved=await api<Preferences>(preferencePath,next?'PATCH':'DELETE',next?current.current.prefs:undefined);
+   await prepareFont(fontScope,saved.font);
    specific.current=next;setPrefs(preferenceDefaults(saved));
   }finally{switching.current=false;setChangingScope(false);}
  };
@@ -926,7 +979,7 @@ export default function Reader({book,versionId,returnLabel,onExit,onChange,shelf
   cancelCompletion();
   if(next==='text'&&selected?.unloaded&&isPdf){awaitingText.current=section;notify('正在读取当前页文字。');return;}
   awaitingText.current=null;
-  if(next==='text'&&isPdf&&!selected?.text.trim()&&!content?.version.text_pages&&!content?.sections.some(s=>s.text.trim())){
+  if(next==='text'&&isPdf&&!selected?.text.trim()&&!content?.version.text_pages&&!content?.sections.some(s=>s.text.trim()||s.pdfTextState==='image')){
    if(requestBackgroundOcr){awaitingText.current=section;requestBackgroundOcr(section+1);notify('正在优先处理当前页，文字就绪后会打开重排。');}
    else if(nasOcrLabel){awaitingText.current=section;notify('正在识别文字，就绪后会打开重排。');}
    else{notify('此文档需要文字识别后才能重排');if(admin&&!offline||localOcr)openOcr();}
@@ -940,6 +993,15 @@ export default function Reader({book,versionId,returnLabel,onExit,onChange,shelf
   if(next==='epub'){setEpubAtEnd(false);setEpubTarget(epubSection.current===section?epubCfi.current:'');}
   restore.current=next==='text'?null:{top:0};setMode(next);setSelection(null);setRegion(false);
  };
+ const useIndexedEpub=(detail:string)=>{
+  // The reader API still authorizes the indexed text independently of
+  // original-file availability. Don't replace a saved CFI on mere fallback.
+  if(!isEpub||!content?.sections.some(s=>!s.unloaded&&s.text.trim())&&!content?.version.text_pages)return false;
+  estimated.current=true;
+  changeMode('text');
+  notify('已切换到图文重排，原书不可用时仅显示缓存文字。'+detail);
+  return true;
+ };
  const seek=(value:number)=>{
   cancelCompletion();
   estimated.current=false;
@@ -948,8 +1010,18 @@ export default function Reader({book,versionId,returnLabel,onExit,onChange,shelf
   if(isPdf&&mode==='original'){goSection(Math.min(count-1,Math.floor(ratio*count)));return;}
   const target=Math.min(count-1,Math.floor(ratio*count));goSection(target,{ratio:ratio===1?1:ratio*count-target});queueSave();
  };
- const leave=async(after=onExit)=>{finishActivity.current();exiting.current=true;clearTimeout(progressTimer.current);try{await persistPosition();await preferencesSave.current!.flush();}catch{notify('阅读设置或位置暂未保存，请检查与 NAS 的连接。');}if(document.fullscreenElement)await document.exitFullscreen().catch(()=>{});onChange();after();};
+ const leave=async(after=onExit)=>{finishActivity.current();exiting.current=true;clearTimeout(progressTimer.current);try{await persistPosition();await preferencesSave.current!.flush();}catch{notify('阅读设置或位置暂未保存，请稍后重试。');}if(document.fullscreenElement)await document.exitFullscreen().catch(()=>{});onChange();after();};
  const backLabel=returnLabel||(offline?'返回离线书库':shelfReading?'返回书单':'返回书库');
+ useEffect(()=>desktop?.subscribe(command=>{
+  if(!content||document.querySelector('dialog[open]'))return;
+  if(command==='search'||command==='toc'||command==='bookmarks')openNav(command);
+  if(command==='annotations')openNav('notes');
+  if(command==='leave')run(leave());
+  if(command==='layout'){setChromeVisible(true);setPanel('settings');}
+  if(command==='mark')run(bookmark());
+  if(command==='listen'){setChromeVisible(true);setPanel('listen');}
+  if(command==='focus'){setPanel('');toggleImmersive();}
+ }));
  if(!content)return <div className="page"><button onClick={onExit}>{backLabel}</button><Loading/>{sync&&<p className="error">{sync}</p>}</div>;
  const toggle=(value:string)=>{setPanel(panel===value?'':value);setChromeVisible(true);};
  const clearHit=(next:string)=>{setQuery(next);setActiveMatch(-1);setTextHit(undefined);epub.current?.clearSearch();};
@@ -990,29 +1062,32 @@ export default function Reader({book,versionId,returnLabel,onExit,onChange,shelf
  const directory:TextOutlineItem[]=isText?textOutline:(content.outline||[]).map(item=>({...item,paragraph:item.paragraph??0,offset:item.offset??0}));
  const continued=panel==='navigate'?new Set(windowed.map?.continuations):undefined;
  const contentsList=panel==='navigate'&&partial&&windowed.map&&!content.outline?.length?windowed.map.titles.map((title,n)=>({section:n,paragraph:0,level:1,offset:0,label:title?.replace(/^#{1,6}\s+/,'')||'第 '+(n+1)+' 节'})).filter(item=>!continued?.has(item.section)):null;
- let activeDirectory=-1;
- for(let i=0;i<directory.length;i++){const item=directory[i];if(isEpub){if(item.href&&item.href===epubToc?.href||item.section===section&&item.label===epubToc?.label)activeDirectory=i;}else if(item.section<section||item.section===section&&(!isText||item.paragraph<=textTarget.current.paragraph))activeDirectory=i;}
+ const activeDirectory=currentChapterIndex(directory,section,isText?textTarget.current.paragraph:undefined,isEpub?epubToc:undefined);
+ if(desktop)current.current.resumeTitle=directory[activeDirectory]?.label;
+ const navDirectory=contentsList&&!isPdf?contentsList:directory;
+ const activeChapter=navDirectory===directory?activeDirectory:currentChapterIndex(navDirectory,section);
  const goDirectory=(item:TextOutlineItem)=>{cancelCompletion();estimated.current=false;if(isText){windowed.locate(item,'start');setSelection(null);}else if(isEpub&&item.href&&!/^(?:[a-z][\w+.-]*:|\/\/)/i.test(item.href)){setEpubTarget(item.href);run(Promise.resolve(epub.current?.locate(item.href)));setSelection(null);}else goSection(item.section);if(mobile||innerWidth<1000)setPanel('');};
  const previousDisabled=isText?partial&&content.windowStart!>0?false:textLocation.canPrevious!==undefined?!textLocation.canPrevious:textLocation.page===0:!isEpub&&section===0&&(!isPdf||pdfPart===0&&!(pdfEdges&1));
  const nextDisabled=isText?partial&&content.windowEnd!<count?false:textLocation.canNext!==undefined?!textLocation.canNext:textLocation.page===textLocation.pages-1:!isEpub&&section===count-1&&(!isPdf||pdfPart>=pdfCount-1&&!(pdfEdges&2));
- const modes=isPdf?[['original','原页'],['text','文字重排']]:content.version.format==='epub'?[['epub','原书排版'],['text','纯文字']]:[];
+ const modes=isPdf?[['original','原页'],['text','文字重排']]:content.version.format==='epub'?[['epub','原书排版'],['text','图文重排']]:[];
  const pdfOriginal=!!isPdf&&mode==='original';
  const epubFixed=isEpub&&epubLayout==='fixed';
  const publisherText=isEpub&&prefs.epubTypography!=='custom';
  const adjustable=!pdfOriginal&&!epubFixed;
  const columnChoice=prefs.readingColumns??'auto';
- const layoutFont=publisherText?TEXT_SIZE_DEFAULT:prefs.fontSize??TEXT_SIZE_DEFAULT;
  const fixedWidth=prefs.textWidthMode==='fixed';
- const fullPaper=maximized||prefs.textWidthMode==='fill';
- const leafWidth=readingPaperWidth({...prefs,fontSize:layoutFont},{viewportFit:fullPaper});
- const columns=adaptiveColumns({width:stageWidth,preference:columnChoice,layout:isEpub?epubLayout:'reflow',fontSize:layoutFont,margin:prefs.margin,compact:stageWidth>=920&&stageWidth<1200,
-  fixedLeafWidth:fixedWidth&&!fullPaper?leafWidth??undefined:undefined});
- const paperWidth=epubFixed?null:adaptivePaperWidth({width:stageWidth,columns,fontSize:layoutFont,mobile:stageWidth<=760,
-  mode:fullPaper?'fill':prefs.textWidthMode,leafWidth});
+ const {columns,paperWidth,layoutFont}=readerPaper(stageWidth,prefs,{
+  layout:isEpub?epubLayout:'reflow',publisher:publisherText,desktop:!!desktop,maximized,height:stageHeight});
  const dual=columns===2&&(isEpub?epubSpread:!textLocation.singleLeaf);
  const columnLabel=dual?'双栏':'单栏';
  const chooseColumns=(choice:ReaderColumns)=>savePrefs({readingColumns:choice});
- const navEntries=panel!=='navigate'?[]:contentsList&&!isPdf?contentsList.map(item=>({key:String(item.section),label:item.label,level:item.level,active:item.section===section,open:()=>goDirectory(item)})):directory.length?directory.map((item,index)=>({key:item.section+':'+item.paragraph+':'+index,label:item.label,level:item.level,active:index===activeDirectory,open:()=>goDirectory(item)})):
+ const spreadAvailable=adjustable&&(!isEpub||epubLayout==='reflow');
+ const layoutHint=columnChoice===2&&columns===1?'当前正文宽度不足，暂用单栏。阅读区变宽后会恢复双栏。':
+  columns===2&&!dual?'本屏只有一页，已居中显示。':'当前显示'+columnLabel+'。自动模式按正文区宽度、字号和页边距选择版式。';
+ // The settings pane reduces stageWidth; keep its controls available while
+ // still using the actual remaining paper width to decide how many pages fit.
+ const showPageOptions=!!desktop||stageWidth>760;
+ const navEntries=panel!=='navigate'?[]:navDirectory.length?navDirectory.map((item,index)=>({key:item.section+':'+item.paragraph+':'+index,label:item.label,level:item.level,active:index===activeChapter,open:()=>goDirectory(item)})):
   content.sections.map(item=>({key:String(item.n),label:item.title||windowed.map?.titles[item.n]||(isPdf?'第 '+(item.n+1)+' 页':'第 '+(item.n+1)+' 节'),level:1,active:item.n===section,open:()=>{goSection(item.n);if(mobile||innerWidth<1000)setPanel('');}}));
  const navMatches=panel!=='navigate'?[]:isEpub?epubMatches.map(item=>({...item,key:item.cfi})):textMatches.map(item=>({...item,key:item.section+':'+item.paragraph+':'+item.offset,label:isPdf?'原第 '+(item.section+1)+' 页':content.sections[item.section]?.title||windowed.map?.titles[item.section]||'正文'}));
  const widthChoice=fixedWidth?String(prefs.textWidth??TEXT_WIDTH_DEFAULT):prefs.textWidthMode??'auto';
@@ -1025,73 +1100,38 @@ export default function Reader({book,versionId,returnLabel,onExit,onChange,shelf
   cancelCompletion();const columns=Number(e.target.value);restore.current={top:0};setRenderedPdf(null);setPdfPart(0);setPdfColumns(columns);setPdfCount(columns||1);setZoom(1);
  }}><option value="1">不分栏</option><option value="0">自动识别双栏</option><option value="2">逐栏 · 双栏</option><option value="3">逐栏 · 三栏</option></select>;
  const modeSwitch=<div className="reader-mode">{modes.length?<><div className="segmented" aria-label="阅读模式">{modes.map(([value,label])=><button key={value} className={mode===value?'selected':''} aria-pressed={mode===value} onClick={()=>{changeMode(value);setPanel('');}}>{label}</button>)}</div><select className="reader-mode-select" aria-label="阅读模式" value={mode} onChange={event=>{changeMode(event.target.value);setPanel('');}}>{modes.map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></>:<span className="reader-text-mode"><BookOpen size={16}/>文字阅读</span>}</div>;
- const bookActions=<><ShelfReadingFinish book={book} shelf={shelfReading} leave={leave} finished={finished} onMarked={markFinished} saveFinished={offline?()=>persistPosition(true,true):undefined}/><IconButton label={maximized?'还原阅读窗口':'最大化阅读窗口'} onClick={()=>{setPanel('');run(toggleFullscreen());}} active={maximized}>{maximized?<Minimize2 size={19}/>:<Maximize2 size={19}/>}{compact&&<span className="tool-caption">{maximized?"还原":"全屏"}</span>}</IconButton></>;
+ const bookActions=<><ShelfReadingFinish book={book} shelf={shelfReading} leave={leave} finished={finished} onMarked={markFinished} saveFinished={offline?()=>persistPosition(true,true):undefined}/><IconButton label={mobile?(maximized?'退出全屏':'全屏'):(maximized?'还原阅读窗口':'最大化阅读窗口')} onClick={()=>{setPanel('');run(toggleFullscreen());}} active={maximized}>{maximized?<Minimize2 size={19}/>:<Maximize2 size={19}/>}{compact&&<span className="tool-caption">{maximized?"退出全屏":"全屏"}</span>}</IconButton></>;
  const quickActions=<><IconButton label="添加书签" onClick={()=>{setPanel('');run(bookmark());}}><Bookmark size={20}/><span className="tool-caption">书签</span></IconButton>{!compact&&searchHome&&<IconButton label="返回原阅读位置" onClick={returnToReading}><RotateCcw size={19}/></IconButton>}<IconButton label="本地朗读" onClick={()=>toggle('listen')} active={panel==='listen'||speech.phase!=='idle'}><Volume2 size={20}/><span className="tool-caption">朗读</span></IconButton></>;
+ const focusTool=<button type="button" className={'icon-button'+(immersive?' active':'')} aria-label={immersive?'退出沉浸阅读':'沉浸阅读'} title={immersive?'退出沉浸阅读':'沉浸阅读'} aria-pressed={immersive} onClick={()=>{setPanel('');toggleImmersive();}}><Focus size={20}/></button>;
+ const toolsById={
+  toc:{icon:List,action:()=>openNav('toc')},
+  search:{icon:SearchIcon,action:()=>openNav('search')},
+  notes:{icon:NotebookPen,action:()=>openNav('notes')},
+  bookmark:{icon:Bookmark,action:()=>{setPanel('');run(bookmark());}},
+  listen:{icon:Volume2,action:()=>toggle('listen')},
+  focus:{icon:Focus,action:()=>{setPanel('');toggleImmersive();}}
+ };
+ function openNav(tab:ReaderNavTab){setNavTab(tab);setPanel('navigate');setChromeVisible(true);}
+ const pinned=ui.tools.slice(0,compact?2:3);
+ const renderTool=(id:string,caption=false)=>{
+  const key=id as keyof typeof toolsById;
+  const {icon:Icon,action}=toolsById[key];
+  const name=key==='focus'&&immersive?'退出沉浸阅读':key==='bookmark'?'添加书签':readerTools[key];
+  return <button key={key} type="button" title={name} aria-label={name} className={caption?'ui-tool-item':'icon-button'} onClick={action}><Icon size={19}/>{caption&&name}</button>;
+ };
+ const extraTools=Object.keys(toolsById).filter(id=>!pinned.includes(id)&&!(id==='focus'&&immersive));
  const displayControls=<>
   {adjustable&&<div className="reader-scale-bar" onFocusCapture={()=>setChromeVisible(true)}>
    <div className="reader-scale-controls" role="group" aria-label="文字缩放"><span className="reader-scale-label">文字缩放</span><button aria-label="缩小文字" title="缩小文字" disabled={layoutFont<=TEXT_SIZE_MIN} onClick={()=>changeTextSize(-1)}>−</button><output className="reader-scale-value" aria-label="文字缩放比例" aria-live="polite">{publisherText?'原书':compact?layoutFont+' px':Math.round(layoutFont/TEXT_SIZE_DEFAULT*100)+'%'}</output><button aria-label="放大文字" title="放大文字" disabled={layoutFont>=TEXT_SIZE_MAX} onClick={()=>changeTextSize(1)}>+</button><button className="reader-scale-reset" aria-label={isEpub?'恢复原书字号':'恢复默认文字大小'} disabled={isEpub?publisherText:layoutFont===TEXT_SIZE_DEFAULT} onClick={()=>savePrefs(isEpub?{epubTypography:'publisher'}:{fontSize:TEXT_SIZE_DEFAULT})}>{isEpub?'原书字号':compact?'默认字号':'恢复 100%'}</button></div>
-   {(!isEpub||epubLayout==='reflow')&&<select className="reader-spread-select" aria-label="宽屏排版" value={columnChoice} onChange={event=>chooseColumns(event.target.value==='auto'?'auto':event.target.value==='2'?2:1)}>{layoutChoices.map(([value,label])=><option key={value} value={value}>{value==='auto'?'自动 · '+columnLabel:value===2&&columns===1?'双栏 · 暂用单栏':label}</option>)}</select>}
+   {!desktop&&spreadAvailable&&<select className="reader-spread-select" aria-label="宽屏排版" value={columnChoice} onChange={event=>chooseColumns(event.target.value==='auto'?'auto':event.target.value==='2'?2:1)}>{layoutChoices.map(([value,label])=><option key={value} value={value}>{value==='auto'?'自动 · '+columnLabel:value===2&&columns===1?'双栏 · 暂用单栏':label}</option>)}</select>}
    {isText&&(isPdf||content.version.format==='epub')&&<button type="button" className="reader-original-figures"
     aria-label={isPdf?'查看原页图表':'查看 EPUB 原书图表'} title={isPdf?'查看原页图表':'查看 EPUB 原书图表'}
-    onClick={()=>{setPanel('');if(isPdf){setPreviewZoom(1);setOriginalPreview(Math.max(1,Math.min(count,textLocation.anchor.section+1)));}else changeMode('epub');}}>
+    onClick={()=>{setPanel('');if(isPdf){previewPage(Math.max(1,Math.min(count,textLocation.anchor.section+1)));}else changeMode('epub');}}>
     <Image size={16} aria-hidden="true"/><span>原图表</span>
    </button>}</div>}
   {isPdf&&mode==='original'&&<div className="pdf-toolbar" role="group" aria-label="PDF 原页工具" onFocusCapture={()=>setChromeVisible(true)}><button aria-pressed={(prefs.pdfFit??'width')==='width'} onClick={()=>{savePrefs({pdfFit:'width'});setZoom(1);}}>适宽</button><button aria-pressed={prefs.pdfFit==='page'} onClick={()=>{savePrefs({pdfFit:'page'});setZoom(1);}}>整页</button><button aria-pressed={!!prefs.pdfCrop} onClick={()=>savePrefs({pdfCrop:!prefs.pdfCrop})}>裁白边</button><button aria-label="缩小" onClick={()=>{cancelCompletion();setZoom(value=>Math.max(.5,value-.1));}}>−</button><span>{Math.round(zoom*100)}%</span><button aria-label="放大" onClick={()=>{cancelCompletion();setZoom(value=>Math.min(3,value+.1));}}>+</button>{pdfColumnChoice}<button className={region?'selected':''} onClick={()=>{setRegion(!region);setPanel('');}}><ScanLine size={16}/>{region?'退出框选':'区域笔记'}</button>{(localOcr||admin&&!offline&&!canText)&&<button onClick={openOcr}>识别文字</button>}</div>}
  </>;
- const chapterHint=isText&&!isPdf&&!textLocation.pending&&textLocation.chapterScreens!==undefined&&prefs.chapterInfo!=='off'&&prefs.chapterInfo?
-  (textLocation.chapterScreens===0?'本节最后一屏':prefs.chapterInfo==='screens'?'本节余 '+textLocation.chapterScreens+' 屏':'本节约余 '+Math.max(1,Math.ceil((textLocation.remainingChars??0)/400))+' 分钟'):'';
- const style={...textIndexStyles(prefs),'--reading-measure':paperWidth===null?'100%':paperWidth+'px'} as CSSProperties;
- return <div ref={readerRoot} data-paper={prefs.paperEffect} className={`reader reader-refined reader-desk theme-${activeTheme}${panel?' has-panel':''}${focusReading?' is-immersive':''}${mobile?' is-mobile-reader':''}${chromeShown?' chrome-visible':' chrome-hidden'}${maximized?' is-maximized':''}`} style={style}>
-  <header className="reader-header" aria-label="阅读工具栏" onFocusCapture={()=>setChromeVisible(true)}>
-   <div className="reader-back"><IconButton label={backLabel} onClick={()=>run(leave())}><ArrowLeft size={20}/></IconButton></div>
-   {compact&&searchHome?<button className="reader-return" aria-label="返回原阅读位置" onClick={returnToReading}><RotateCcw size={16}/>回原文</button>:<div className="reader-identity"><strong className="reader-title" title={book.title}>{book.title}</strong><span className={pdfOriginal&&pdfCount>1?"pdf-part-label":undefined}>{pdfOriginal&&(pdfCount>1||screenLabel)?[pdfCount>1?'第 '+(pdfPart+1)+' / '+pdfCount+' 栏':'',screenLabel].filter(Boolean).join(' · '):isText&&textLocation.pending?'正在排版 '+layoutPercent+'%':chapterHint||(isText&&directory[activeDirectory]?.label!==book.title?directory[activeDirectory]?.label:'')||book.author||'私人书库'}<span className="reader-format">{content.version.format.toUpperCase()}</span></span></div>}
-   {!compact&&modeSwitch}
-   {!compact&&displayControls}
-   <nav className="reader-actions" aria-label="阅读操作"><IconButton label="阅读导航" onClick={()=>toggle('navigate')} active={panel==='navigate'}><List size={20}/></IconButton>{!compact&&quickActions}<IconButton label="排版与背景" onClick={()=>toggle('settings')} active={panel==='settings'}><Settings size={20}/></IconButton></nav>
-   <div className="reader-view-actions">{!compact&&bookActions}<button type="button" className={'icon-button'+(immersive?' active':'')} aria-label={immersive?'退出沉浸阅读':'沉浸阅读'} title={immersive?'退出沉浸阅读':'沉浸阅读'} aria-pressed={immersive} onClick={toggleImmersive}><Focus size={20}/></button></div>
-  </header>
-  <div className="reader-body">
-   {(windowed.error||windowed.pending||windowed.loading)&&<div className="reading-window-status" role="status">
-    {windowed.error?<>{windowed.error}<button onClick={windowed.retry}>重试</button></>:windowed.pending||'正在读取章节…'}
-    {windowed.pending&&<button onClick={windowed.cancel}>取消</button>}
-   </div>}
-   {panel==='navigate'&&<ReaderNavigator tab={navTab} onTab={setNavTab} onClose={()=>setPanel('')} entries={navEntries} query={query} onQuery={clearHit} results={navMatches} activeIndex={activeMatch} searching={searching} searchError={searchError} onMatch={jumpMatch} canReturn={!!searchHome} onReturn={returnToReading} notes={notes} onAddNote={()=>setEditor({kind:'book',quote:'',anchor:{}})} onJump={jump} onEdit={note=>offline?setEditor({kind:note.kind,quote:note.quote,anchor:note.anchor,editId:note.id,draft:note.note}):go('/notes?note='+note.id)}/>}
-   <div className="reading-stage" data-layout={adjustable?(dual?'spread':'single'):undefined}>
-      <main ref={viewport} className={'reading-viewport '+(isText?'is-text-pages':isEpub?'is-epub':isPdf?'is-pdf'+(zoom>1?' can-pan':''):'')} aria-label="阅读正文" tabIndex={0} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={event=>gesture.current.cancel('pointer',event.pointerId)} onClick={nativeClick} onScroll={queueSave}>
-     {content.version.error&&<p className="error">{content.version.error}；可尝试阅读原页。</p>}
-      {isEpub?<Suspense fallback={<Loading/>}><EpubPage key={versionId} ref={epub} paperWidth={paperWidth} versionId={versionId} localFile={localFile} section={section} target={epubTarget} prefs={{...prefs,theme:activeTheme}} columns={columns} onLayout={setEpubLayout} onSpread={setEpubSpread} notes={pageNotes} canSwipe={canSwipe} onSelection={(quote,anchor,clear)=>showPassage({quote,anchor},clear)} onBlankTap={()=>setSelection(null)} onLocation={({index,visibleCfi,resumeCfi,fraction,toc,atEnd})=>{setEpubAtEnd(atEnd);setEpubScreen(visibleCfi||String(index));setSection(index);setEpubToc(toc);epubCfi.current=resumeCfi;epubSection.current=index;if(fraction!==undefined)setEpubFraction(fraction);lastActivity.current=Date.now();queueSave();}} onInteraction={()=>{lastActivity.current=Date.now();}} onGesture={handleGesture} onKey={event=>actions.current.shortcut(event)}/></Suspense>:isPdf&&mode==='original'?<>
-      <Suspense fallback={<Loading/>}><PdfPage versionId={versionId} localFile={localFile} page={section+1} zoom={zoom} fit={prefs.pdfFit} crop={prefs.pdfCrop} region={region} notes={pageNotes} columns={pdfColumns} part={pdfPart} onReady={columns=>{
-       setPdfCount(columns);
-       if(pdfPart>=columns){setPdfPart(columns-1);return;}
-       requestAnimationFrame(()=>{if(current.current.section===section&&current.current.pdfPart===pdfPart&&current.current.zoom===zoom){restorePosition();setRenderedPdf({section,zoom});}});
-      }} onRegion={rect=>{setRegion(false);setEditor({kind:'region',quote:'原第 '+(section+1)+' 页区域',anchor:{section,rect}});}}/></Suspense>
-     </>:<TextPages onTableMatch={setTablePreview} pageLabel={windowed.pages?(isPdf?'原第 '+(section+1)+' 页':'参考页 '+(windowed.here+1)+' / '+windowed.pages):''} chapter={directory[activeDirectory]?.label||selected?.title||''} ref={textPages} format={content.version.format} outline={content.outline} onOutline={setTextOutline} sections={content.sections} title={book.title} pdf={!!isPdf} prefs={prefs} notes={pageNotes} search={textHit} allowSpread={columns===2} initial={textTarget.current} suspended={mobile&&pageEditing} indexStore={indexStore} onIndexProgress={setLayoutPercent} onLocation={location=>{textTarget.current=location.anchor;setTextLocation(location);setSection(location.anchor.section);restore.current=null;queueSave();}}/>}
-    </main>
-    {panel==='settings'&&<button type="button" className="reader-settings-dismiss" aria-label="收起阅读设置" onClick={()=>setPanel('')}/>}
-    {speech.follow&&speech.focus&&speech.focus.key===surfaceKey&&<SpeechFocusHighlight focus={speech.focus} paused={speech.phase==='paused'} surface={getSpeechSurface}/>}
-    {!region&&!panel&&!selection&&<><button className="reader-edge reader-edge-previous" aria-label="向前翻页" disabled={previousDisabled} onClick={()=>turn(-1)}><ChevronLeft size={22}/></button><button className="reader-edge reader-edge-next" aria-label="向后翻页" disabled={nextDisabled} onClick={()=>turn(1)}><ChevronRight size={22}/></button></>}
-   </div>
-   {panel==='listen'&&<ReaderSpeechPanel speech={speech} onClose={()=>setPanel('')} canRead={!!readingAudioKey} selection={selection?.quote} surfaceKey={surfaceKey} paragraphs={getSpeechParagraphs} onStartParagraph={startParagraph}/>}
-   {panel==='settings'&&<aside ref={settingsPanel} data-tab={settingsTab} className="reader-panel settings-panel" aria-label="阅读设置"><div className="section-heading"><div role="group" aria-label="设置分类" className="reader-tabs">{['常用','版式','更多'].map(name=><button key={name} aria-pressed={settingsTab===name} onClick={()=>setSettingsTab(name)}>{name}</button>)}</div><IconButton label="关闭设置" onClick={()=>setPanel('')}><X size={18}/></IconButton></div>
-    {settingsTab==='常用'&&<>
-    {compact&&<div className="compact-reader-tools">
-     <div className="reader-utilities">{quickActions}{bookActions}</div>
-     {modes.length>0&&modeSwitch}{displayControls}
-    </div>}
-    <fieldset className="reader-theme-picker"><legend>{pdfOriginal||epubFixed?'阅读区背景':'书页背景'}</legend>{[['light','浅色'],['warm','暖纸'],['dark','夜间'],['system','系统']].map(([value,label])=><button key={value} className={'theme-swatch swatch-'+value+(prefs.theme===value?' active':'')} aria-pressed={prefs.theme===value} onClick={()=>savePrefs({theme:value,...(isEpub&&!epubFixed?{epubColors:'reader' as const}:{})})}><span>{prefs.theme===value?<Check size={18}/>:<BookOpen size={18}/>}</span>{label}</button>)}</fieldset>
-    {adjustable&&<ReaderTypography prefs={prefs} save={savePrefs} epub={isEpub} compact={compact} advanced={false}/>}
-    </>}
-    {settingsTab==='版式'&&<>
-    {adjustable&&<ReaderTypography prefs={prefs} save={savePrefs} epub={isEpub} compact={compact} advanced/>}
-    {isText&&!isPdf&&<label className="reader-toggle"><span>章节另起一页</span><input type="checkbox" checked={!!prefs.chapterPage} onChange={e=>savePrefs({chapterPage:e.target.checked})}/></label>}
-    {isText&&<label className="reader-toggle"><span>书眉与参考页码</span><input type="checkbox" checked={!!prefs.runningHead} onChange={e=>savePrefs({runningHead:e.target.checked})}/></label>}
-    {adjustable&&stageWidth>760&&<label>阅读宽度<select aria-label="阅读宽度" value={widthChoice} onChange={event=>changeWidth(event.target.value)}>
-     <option value="auto">自适应（默认）</option>
-     {![640,800,1040].includes(prefs.textWidth??TEXT_WIDTH_DEFAULT)&&fixedWidth&&<option value={prefs.textWidth}>固定 · {prefs.textWidth}px</option>}
-     <option value="640">紧凑 · 640px</option><option value="800">舒适 · 800px</option><option value="1040">宽屏 · 1040px</option>
-     <option value="fill">铺满阅读区</option>
-    </select><small>固定宽度按每页计算，仍受阅读区宽度限制。</small></label>}
-    {(pdfOriginal||epubFixed||stageWidth>760)&&<>
+ const layoutPanel=(pdfOriginal||epubFixed||showPageOptions)&&(
     <fieldset className="reader-layout-picker">
      <legend>{pdfOriginal?'原页导航':'宽屏排版'}</legend>
      {pdfOriginal?<>
@@ -1103,11 +1143,100 @@ export default function Reader({book,versionId,returnLabel,onExit,onChange,shelf
        {layoutChoices.map(([value,label])=><label key={value}><input type="radio" name="reader-layout-columns" value={value} checked={columnChoice===value}
         onChange={()=>chooseColumns(value)}/><span>{label}</span></label>)}
       </div>
-      <p>{columnChoice===2&&columns===1?'当前正文宽度不足，暂用单栏。阅读区变宽后会恢复双栏。':columns===2&&!dual?'本屏只有一页，已居中显示。':'当前显示'+columnLabel+'。自动模式按正文区宽度、字号和页边距选择版式。'}</p>
+      <p>{layoutHint}</p>
      </>}
     </fieldset>
+ );
+ const chapterHint=isText&&!isPdf&&!textLocation.pending&&textLocation.chapterScreens!==undefined&&prefs.chapterInfo!=='off'&&prefs.chapterInfo?
+  (textLocation.chapterScreens===0?'本节最后一屏':prefs.chapterInfo==='screens'?'本节余 '+textLocation.chapterScreens+' 屏':'本节约余 '+Math.max(1,Math.ceil((textLocation.remainingChars??0)/400))+' 分钟'):'';
+ const style={...textIndexStyles(prefs),'--reading-measure':paperWidth===null?'100%':paperWidth+'px'} as CSSProperties;
+ return <div ref={readerRoot} data-paper={prefs.paperEffect} className={`reader reader-refined reader-desk theme-${activeTheme}${panel?' has-panel':''}${focusReading?' is-immersive':''}${mobile?' is-mobile-reader':''}${chromeShown?' chrome-visible':' chrome-hidden'}${maximized?' is-maximized':''}`} style={style}>
+  <header className="reader-header" aria-label="阅读工具栏" onFocusCapture={()=>setChromeVisible(true)}>
+   <div className="reader-back"><IconButton label={backLabel} onClick={()=>run(leave())}><ArrowLeft size={20}/></IconButton></div>
+   {compact&&searchHome?<button className="reader-return" aria-label="返回原阅读位置" onClick={returnToReading}><RotateCcw size={16}/>回原文</button>:<div className="reader-identity"><strong className="reader-title" title={book.title}>{book.title}</strong><span className={pdfOriginal&&pdfCount>1?"pdf-part-label":undefined}>{pdfOriginal&&(pdfCount>1||screenLabel)?[pdfCount>1?'第 '+(pdfPart+1)+' / '+pdfCount+' 栏':'',screenLabel].filter(Boolean).join(' · '):isText&&textLocation.pending?'正在排版 '+layoutPercent+'%':chapterHint||(isText&&directory[activeDirectory]?.label!==book.title?directory[activeDirectory]?.label:'')||book.author||'私人书库'}<span className="reader-format">{content.version.format.toUpperCase()}</span></span></div>}
+   {desktop&&<nav className="desk-reader-commands" aria-label="阅读操作">
+    <IconButton label="阅读导航" onClick={()=>toggle('navigate')} active={panel==='navigate'}><List size={19}/></IconButton>
+    {searchHome&&<IconButton label="返回原阅读位置" onClick={returnToReading}><RotateCcw size={19}/></IconButton>}
+    {!customTools&&<IconButton label="添加书签" onClick={()=>{setPanel('');run(bookmark());}}><Bookmark size={19}/></IconButton>}
+    {customTools&&pinned.filter(k=>k!=='toc'&&k!=='focus').map(k=>renderTool(k))}
+    {modes.length>0&&<button type="button" className="desk-source-mode"
+     title={'切换到'+(isText?modes[0][1]:modes[1][1])}
+     onClick={()=>{changeMode(isText?modes[0][0]:'text');setPanel('');}}>
+     {isText?modes[0][1]:modes[1][1]}
+    </button>}
+    {spreadAvailable&&<div className="desk-column-modes" role="group" aria-label="排版模式" title={layoutHint}>
+     {layoutChoices.map(([value,label])=><button type="button" key={value} aria-pressed={columnChoice===value}
+      onClick={()=>chooseColumns(value)}>{value===1?<RectangleVertical size={14} aria-hidden="true"/>:
+       value===2?<Columns2 size={15} aria-hidden="true"/>:null}{label}</button>)}
+    </div>}
+    {spreadAvailable&&columnChoice===2&&columns===1&&<span className="desk-layout-hint" role="status">暂用单栏</span>}
+    <button className="icon-button desk-type" aria-label="排版与背景" title="排版与背景" aria-pressed={panel==='settings'} onClick={()=>toggle('settings')}>{pdfOriginal?'PDF':'Aa'}</button>
+    {focusTool}
+    <IconButton label="更多阅读操作" onClick={()=>toggle('extras')} active={panel==='extras'}><Ellipsis size={20}/></IconButton>
+   </nav>}
+   {!desktop&&<>{!compact&&modeSwitch}
+   {!compact&&displayControls}
+   <nav className="reader-actions" aria-label="阅读操作">
+    {customTools?<>{pinned.map(id=>renderTool(id))}
+     <IconButton label="更多阅读操作" onClick={()=>toggle('extras')} active={panel==='extras'}><Ellipsis size={20}/></IconButton>
+     {!compact&&searchHome&&<IconButton label="返回原阅读位置" onClick={returnToReading}><RotateCcw size={19}/></IconButton>}</>:
+     <><IconButton label="阅读导航" onClick={()=>toggle('navigate')} active={panel==='navigate'}><List size={20}/></IconButton>{!compact&&quickActions}</>}
+    <IconButton label="排版与背景" onClick={()=>toggle('settings')} active={panel==='settings'}><Settings size={20}/></IconButton>
+   </nav>
+   <div className="reader-view-actions">{!compact&&bookActions}{(!customTools||immersive&&!pinned.includes('focus'))&&focusTool}</div></>}
+  </header>
+  <div className="reader-body">
+   {(windowed.error||windowed.pending||windowed.loading)&&<div className="reading-window-status" role="status">
+    {windowed.error?<>{windowed.error}<button onClick={windowed.retry}>重试</button></>:windowed.pending||'正在读取章节…'}
+    {windowed.pending&&<button onClick={windowed.cancel}>取消</button>}
+   </div>}
+   {panel==='extras'&&<aside className="reader-panel settings-panel ui-reader-more" aria-label="更多阅读操作">
+    <div className="section-heading"><h3>更多阅读操作</h3><IconButton label="关闭更多操作" onClick={()=>setPanel('')}><X size={20}/></IconButton></div>
+    {desktop?<>{['search','notes','bookmark','listen'].filter(k=>!(customTools?pinned.includes(k):k==='bookmark')).map(id=>renderTool(id,true))}
+     <div className="reader-utilities">{bookActions}</div>
+    </>:extraTools.map(id=>renderTool(id,true))}
+    <button className="ui-tool-item" onClick={()=>openNav('bookmarks')}><Bookmark size={18}/>查看书签</button>
+    <EditorButton settings tab="reader"/>
+   </aside>}
+   {panel==='navigate'&&<ReaderNavigator tab={navTab} onTab={setNavTab} onClose={()=>setPanel('')} entries={navEntries} query={query} onQuery={clearHit} results={navMatches} activeIndex={activeMatch} searching={searching} searchError={searchError} onMatch={jumpMatch} canReturn={!!searchHome} onReturn={returnToReading} notes={notes} onAddNote={()=>setEditor({kind:'book',quote:'',anchor:{}})} onJump={jump} onEdit={note=>offline?setEditor({kind:note.kind,quote:note.quote,anchor:note.anchor,editId:note.id,draft:note.note}):go('/notes?note='+note.id)}/>}
+   <div className="reading-stage" data-layout={adjustable?(dual?'spread':'single'):undefined}>
+      <main ref={viewport} className={'reading-viewport '+(isText?'is-text-pages':isEpub?'is-epub':isPdf?'is-pdf'+(zoom>1?' can-pan':''):'')} aria-label="阅读正文" tabIndex={0} onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={event=>gesture.current.cancel('pointer',event.pointerId)} onClick={nativeClick} onScroll={queueSave}>
+     {content.version.error&&content.version.format!=='epub'&&<p className="error">{content.version.error}；可尝试阅读原页。</p>}
+      {isEpub?<Suspense fallback={<Loading/>}><EpubPage onUnavailable={useIndexedEpub} key={versionId} ref={epub} paperWidth={paperWidth} versionId={versionId} localFile={localFile} section={section} target={epubTarget} prefs={{...prefs,theme:activeTheme}} columns={columns} onLayout={setEpubLayout} onSpread={setEpubSpread} notes={pageNotes} canSwipe={canSwipe} onSelection={(quote,anchor,clear)=>showPassage({quote,anchor},clear)} onBlankTap={()=>setSelection(null)} onLocation={({index,visibleCfi,resumeCfi,fraction,toc,atEnd})=>{setEpubAtEnd(atEnd);setEpubScreen(visibleCfi||String(index));setSection(index);setEpubToc(toc);epubCfi.current=resumeCfi;epubSection.current=index;if(fraction!==undefined)setEpubFraction(fraction);lastActivity.current=Date.now();queueSave();}} onInteraction={()=>{lastActivity.current=Date.now();}} onGesture={handleGesture} onKey={event=>actions.current.shortcut(event)}/></Suspense>:isPdf&&mode==='original'?<>
+      <Suspense fallback={<Loading/>}><PdfPage versionId={versionId} localFile={localFile} page={section+1} zoom={zoom} fit={prefs.pdfFit} crop={prefs.pdfCrop} region={region} notes={pageNotes} columns={pdfColumns} part={pdfPart} onReady={columns=>{
+       setPdfCount(columns);
+       if(pdfPart>=columns){setPdfPart(columns-1);return;}
+       requestAnimationFrame(()=>{if(current.current.section===section&&current.current.pdfPart===pdfPart&&current.current.zoom===zoom){restorePosition();setRenderedPdf({section,zoom});}});
+      }} onRegion={rect=>{setRegion(false);setEditor({kind:'region',quote:'原第 '+(section+1)+' 页区域',anchor:{section,rect}});}}/></Suspense>
+     </>:<TextPages typography={offline?undefined:content.typography} panel={panel} onTableMatch={setTablePreview} pageLabel={windowed.pages?(isPdf?'原第 '+(section+1)+' 页':'参考页 '+(windowed.here+1)+' / '+windowed.pages):''} chapter={directory[activeDirectory]?.label||selected?.title||''} ref={textPages} format={content.version.format} outline={content.outline} onOutline={setTextOutline} sections={content.sections} title={book.title} pdf={!!isPdf} prefs={prefs} notes={pageNotes} search={textHit} allowSpread={columns===2} initial={textTarget.current} suspended={mobile&&pageEditing} indexStore={indexStore} onIndexProgress={setLayoutPercent} onLocation={location=>{textTarget.current=location.anchor;setTextLocation(location);setSection(location.anchor.section);restore.current=null;queueSave();}}/>}
+    </main>
+    {panel==='settings'&&<button type="button" className="reader-settings-dismiss" aria-label="收起阅读设置" onClick={()=>setPanel('')}/>}
+    {speech.follow&&speech.focus&&speech.focus.key===surfaceKey&&<SpeechFocusHighlight focus={speech.focus} paused={speech.phase==='paused'} surface={getSpeechSurface}/>}
+    {!region&&!panel&&!selection&&<><button className="reader-edge reader-edge-previous" aria-label="向前翻页" disabled={previousDisabled} onClick={()=>turn(-1)}><ChevronLeft size={22}/></button><button className="reader-edge reader-edge-next" aria-label="向后翻页" disabled={nextDisabled} onClick={()=>turn(1)}><ChevronRight size={22}/></button></>}
+   </div>
+   {panel==='listen'&&<ReaderSpeechPanel speech={speech} onClose={()=>setPanel('')} canRead={!!readingAudioKey} selection={selection?.quote} surfaceKey={surfaceKey} paragraphs={getSpeechParagraphs} onStartParagraph={startParagraph}/>}
+   {panel==='settings'&&<aside ref={settingsPanel} data-tab={settingsTab} className="reader-panel settings-panel" aria-label="阅读设置"><div className="section-heading"><div role="group" aria-label="设置分类" className="reader-tabs">{['常用','版式','更多'].map(name=><button key={name} aria-pressed={settingsTab===name} onClick={()=>setSettingsTab(name)}>{name}</button>)}</div><IconButton label="关闭设置" onClick={()=>setPanel('')}><X size={18}/></IconButton></div>
+    {settingsTab==='常用'&&<>
+    {(compact||desktop)&&<div className="compact-reader-tools">
+     {!desktop&&<div className="reader-utilities">{!customTools&&quickActions}{bookActions}</div>}
+     {modes.length>0&&modeSwitch}{displayControls}
+    </div>}
+    <fieldset className="reader-theme-picker"><legend>{pdfOriginal||epubFixed?'阅读区背景':'书页背景'}</legend>{[['light','浅色'],['warm','暖纸'],['dark','夜间'],['system','系统']].map(([value,label])=><button key={value} className={'theme-swatch swatch-'+value+(prefs.theme===value?' active':'')} aria-pressed={prefs.theme===value} onClick={()=>savePrefs({theme:value,...(isEpub&&!epubFixed?{epubColors:'reader' as const}:{})})}><span>{prefs.theme===value?<Check size={18}/>:<BookOpen size={18}/>}</span>{label}</button>)}</fieldset>
+    {adjustable&&<ReaderTypography prefs={prefs} save={savePrefs} epub={isEpub} compact={compact} advanced={false}/>}
     </>}
-    {adjustable&&stageWidth>760&&<label>书页外观<select value={prefs.paperEffect} onChange={e=>savePrefs({paperEffect:e.target.value as Preferences['paperEffect']})}><option value="flat">无阴影</option><option value="soft">轻纸张</option><option value="book">仿真书籍</option></select></label>}
+    {settingsTab==='版式'&&<>
+    {desktop&&layoutPanel}
+    {adjustable&&<ReaderTypography prefs={prefs} save={savePrefs} epub={isEpub} compact={compact} advanced/>}
+    {isText&&<label className="reader-toggle"><span>章节另起一页</span><input type="checkbox" checked={!!prefs.chapterPage} onChange={e=>savePrefs({chapterPage:e.target.checked})}/></label>}
+    {isText&&<label className="reader-toggle"><span>书眉与参考页码</span><input type="checkbox" checked={!!prefs.runningHead} onChange={e=>savePrefs({runningHead:e.target.checked})}/></label>}
+    {adjustable&&showPageOptions&&<label>阅读宽度<select aria-label="阅读宽度" value={widthChoice} onChange={event=>changeWidth(event.target.value)}>
+     <option value="auto">自适应（默认）</option>
+     {![640,800,1040].includes(prefs.textWidth??TEXT_WIDTH_DEFAULT)&&fixedWidth&&<option value={prefs.textWidth}>固定 · {prefs.textWidth}px</option>}
+     <option value="640">紧凑 · 640px</option><option value="800">舒适 · 800px</option><option value="1040">宽屏 · 1040px</option>
+     <option value="fill">铺满阅读区</option>
+    </select><small>固定宽度按每页计算，仍受阅读区宽度限制。</small></label>}
+    {!desktop&&layoutPanel}
+    {adjustable&&showPageOptions&&<label>书页外观<select value={prefs.paperEffect} onChange={e=>savePrefs({paperEffect:e.target.value as Preferences['paperEffect']})}><option value="flat">无阴影</option><option value="soft">轻纸张</option><option value="book">仿真书籍</option></select></label>}
     {isText&&!isPdf&&<label>章节提示<select value={prefs.chapterInfo} onChange={e=>savePrefs({chapterInfo:e.target.value as Preferences['chapterInfo']})}><option value="off">关闭</option><option value="screens">剩余屏数</option><option value="time">预计时间（约 400 字/分钟）</option></select></label>}
     </>}
     {settingsTab==='更多'&&<>
@@ -1116,7 +1245,7 @@ export default function Reader({book,versionId,returnLabel,onExit,onChange,shelf
     <label className="reader-toggle reader-keep-screen">
      <span><Sun size={18} aria-hidden="true"/>保持屏幕常亮</span><input type="checkbox" checked={keepReadingAwake} disabled={!wakeSupported} onChange={toggleWake}/>
     </label>
-    {!wakeSupported?<p className="muted fine reader-wake-help">当前浏览器不支持常亮，可试用手机 App 或通过 HTTPS 打开。</p>:
+    {!wakeSupported?<p className="muted fine reader-wake-help">{desktop?'当前设备不支持屏幕常亮，请检查系统电源设置。':'当前浏览器不支持常亮，可试用手机 App 或通过 HTTPS 打开。'}</p>:
      keepReadingAwake&&<p className="muted fine reader-wake-help" role="status">{awake?'仅在前台阅读时保持常亮。':'正在申请常亮，系统可能限制此功能。'}</p>}
     <h3 className="reading-section-label">翻页与计时</h3>
     <label className="reader-toggle"><span>点击左右两侧翻页</span><input type="checkbox" checked={prefs.tapToTurn!==false} onChange={event=>savePrefs({tapToTurn:event.target.checked})}/></label><label className="reader-toggle"><span>左右滑动翻页</span><input type="checkbox" checked={prefs.swipeToTurn!==false} onChange={event=>savePrefs({swipeToTurn:event.target.checked})}/></label><label>静读计时暂停<select value={prefs.idle} onChange={event=>savePrefs({idle:+event.target.value})}><option value="2">2 分钟无操作</option><option value="5">5 分钟无操作</option><option value="10">10 分钟无操作</option></select></label>
@@ -1151,16 +1280,23 @@ export default function Reader({book,versionId,returnLabel,onExit,onChange,shelf
    </div>}
    <div className="reader-progress-row"><span className="reader-location-label">{isText?(isPdf?'原书第 '+(textLocation.anchor.section+1)+' 页':directory[activeDirectory]?.label||selected?.title||'正文'):isPdf?'原第 '+(section+1)+' 页':selected?.title||'正文'}</span><input aria-label="快速跳转阅读进度" disabled={isText&&!windowed.pages} type="range" min="0" max="100" step="0.1" value={Math.max(0,Math.min(100,fraction*100))} onChange={event=>seek(+event.target.value)}/><span className="reader-percent">{Math.round(fraction*100)+'%'}</span></div><div className="reader-footer-row"><span className="reader-tap-hint">{prefs.tapToTurn!==false?'点击两侧或左右滑动翻页':'左右滑动或方向键翻页'}</span><div className="reader-pagination"><button className="icon-button" aria-label="上一页" disabled={previousDisabled} onClick={()=>turn(-1)}><ChevronLeft size={20}/></button><ReaderPageJump key={mode} page={isText?windowed.here+1:section+1} total={isText?windowed.pages??1:count} unit={isText||isPdf?'页':'节'} pending={isText&&!windowed.pages} reference={isText&&!isPdf} onEditing={mobile&&isText?setPageEditing:undefined} onJump={index=>{cancelCompletion();estimated.current=false;lastActivity.current=Date.now();if(isText)windowed.page(index);else goSection(index);}}/><button className="icon-button" aria-label="下一页" disabled={nextDisabled} onClick={()=>turn(1)}><ChevronRight size={20}/></button></div><span className="sync-state">{passagePreview?(textHit?'检索预览':'原文查阅'):lookingUp?'查阅中 · 保留原进度':isText&&textLocation.pending?'正在排版 '+layoutPercent+'%':nasOcrLabel||sync||'阅读位置自动保存'}</span></div></footer>
   {focusReading&&!chromeShown&&!mobile&&!maximized&&<><button className="reader-restore-chrome" aria-label="显示阅读工具栏" onClick={()=>setChromeVisible(true)}><PanelTop size={20}/><span>工具栏</span></button><div className="reader-immersive-progress" role="progressbar" aria-label="沉浸阅读进度" aria-valuenow={Math.round(fraction*100)} aria-valuemin={0} aria-valuemax={100}><span style={{width:Math.max(0,Math.min(100,fraction*100))+'%'}}/></div></>}
+  {footnote&&<Dialog title={'脚注 '+footnote.key} className="reader-footnote" dismissOnBackdrop onClose={()=>setFootnote(undefined)}>
+   <p>{footnote.text}</p>
+   <div><button className="text-button" onClick={()=>{setFootnote(undefined);visitTextLink(footnote.target);}}>查看原文</button>
+    <button className="primary" onClick={()=>setFootnote(undefined)}>继续阅读</button></div>
+  </Dialog>}
   {tablePreview&&<ReaderTable target={tablePreview} close={()=>setTablePreview(undefined)}/>}
+  {illustration.preview&&<EpubImagePreview src={illustration.preview} close={illustration.close}/>}
   {originalPreview!==null&&<Dialog title={`原第 ${originalPreview} 页 · 原书图表`} className="reader-original-preview" onClose={()=>setOriginalPreview(null)}>
    <div className="reader-preview-controls" role="group" aria-label="原页预览操作">
     <button className="icon-button" aria-label="上一原页" disabled={originalPreview<=1} onClick={()=>setOriginalPreview(value=>Math.max(1,(value??1)-1))}><ChevronLeft size={18}/></button>
     <button className="icon-button" aria-label="下一原页" disabled={originalPreview>=count} onClick={()=>setOriginalPreview(value=>Math.min(count,(value??1)+1))}><ChevronRight size={18}/></button>
+    <button className="preview-fit" onClick={()=>{setPreviewZoom(1);setPreviewFit(value=>value==='page'?'width':'page');}}>{previewFit==='page'?'适合宽度':'整页显示'}</button>
     <button aria-label="缩小原页" disabled={previewZoom<=1} onClick={()=>setPreviewZoom(value=>Math.max(1,value-.25))}>−</button>
     <button aria-label="放大原页" disabled={previewZoom>=2.5} onClick={()=>setPreviewZoom(value=>Math.min(2.5,value+.25))}>+</button>
    </div>
-   <div className="reader-preview-page"><Suspense fallback={<Loading/>}>
-    <PdfPage versionId={versionId} localFile={localFile} page={originalPreview} zoom={previewZoom} notes={[]} region={false} onRegion={()=>{}}/>
+   <div className="reader-preview-page" ref={previewScroll}><Suspense fallback={<Loading/>}>
+    <PdfPage versionId={versionId} localFile={localFile} page={originalPreview} fit={previewFit} zoom={previewZoom} notes={[]} region={false} onRegion={()=>{}}/>
    </Suspense></div>
   </Dialog>}
   {selection&&!editor&&<div className="selection-toolbar reader-passage-toolbar" role="group" aria-label="选文操作">

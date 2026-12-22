@@ -19,17 +19,17 @@ export default function ProgressChoice({reading,refresh}:{reading:boolean;refres
   setBusy(true);setError('');
   try{
    const changed=await item.keepLocal();
-   if(changed){setPending(list=>[changed,...list.slice(1)]);setError('NAS 进度又有变化，请重新选择。');}
+   if(changed){setPending(list=>[changed,...list.slice(1)]);setError('书库进度又有变化，请重新选择。');}
    else done();
   }catch(e){setError((e as Error).message);}
   finally{setBusy(false);}
  };
  return <Dialog title="选择阅读进度" onClose={()=>{if(!busy)done();}}>
-  <p>《{item.title}》在其他设备上有新的阅读位置。关闭窗口将保留 NAS 进度。</p>
-  <p style={{overflowWrap:'anywhere'}}>本次阅读：{local}<br/>NAS：{remote}</p>
-  {item.remote.progress&&<p className="muted">NAS 保存时间：{new Date(item.remote.progress.updated).toLocaleString()}</p>}
+  <p>《{item.title}》有新的阅读位置。关闭窗口将保留 书库进度。</p>
+  <p style={{overflowWrap:'anywhere'}}>本次阅读：{local}<br/>书库：{remote}</p>
+  {item.remote.progress&&<p className="muted">书库保存时间：{new Date(item.remote.progress.updated).toLocaleString()}</p>}
   {error&&<p role="alert" className="error">{error}</p>}
-  <div className="row"><button disabled={busy} onClick={done}>保留 NAS 进度</button>
+  <div className="row"><button disabled={busy} onClick={done}>保留 书库进度</button>
    <button disabled={busy} className="primary" onClick={choose}>保留本次进度</button></div>
  </Dialog>;
 }

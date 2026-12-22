@@ -32,7 +32,7 @@
 .notebook-columns>* {min-width:0}
 .pro-notebook .notebook-row[aria-current=true] {background:#eaf3fd;box-shadow:inset 3px 0 var(--ws-link)}
 .notebook-columns.split .notebook-detail {position:sticky;top:20px;margin:0;max-height:calc(100dvh - 40px);overflow:auto;padding:24px 28px}
-.pro-notebook .notebook-detail blockquote,.pro-quote {font:17px/1.9 "Songti SC","Noto Serif CJK SC",SimSun,serif;white-space:pre-wrap;overflow-wrap:anywhere}
+.pro-notebook .notebook-detail blockquote,.pro-quote {font:17px/1.9 serif;white-space:pre-wrap;overflow-wrap:anywhere}
 .pro-notebook [data-color=mint] {--inkmark:#309b79}
 .pro-notebook [data-color=sky] {--inkmark:#367bcc}
 .pro-notebook [data-color=rose] {--inkmark:#cf617d}
@@ -58,7 +58,6 @@
  .app-shell {grid-template-columns:178px minmax(0,1fr)}
  .app-shell .sidebar {padding-inline:10px}
  .app-shell .main-content>.page {padding-inline:18px}
- .app-shell .sidebar-shelf-heading h2 {font-size:15px}
 }
 @media(max-width:760px){
  .pro-overview {display:block}

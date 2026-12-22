@@ -280,6 +280,7 @@ class View {
     scrolled({ gap, columnWidth }) {
         const vertical = this.#vertical
         const doc = this.document
+        doc.documentElement.removeAttribute('data-reader-narrow')
         setStylesImportant(doc.documentElement, {
             'box-sizing': 'border-box',
             'padding': vertical ? `${gap}px 0` : `0 ${gap}px`,
@@ -299,14 +300,17 @@ class View {
         this.#size = vertical ? height : width
 
         const doc = this.document
+        // The iframe spans all pages, so viewport media queries inside
+        // the book cannot reliably identify a narrow reading surface.
+        doc.documentElement.toggleAttribute('data-reader-narrow', !vertical && columnWidth > 0 && columnWidth <= 760)
         setStylesImportant(doc.documentElement, {
             'box-sizing': 'border-box',
             'column-width': `${Math.trunc(columnWidth)}px`,
             'column-gap': `${gap}px`,
             'column-fill': 'auto',
-            ...(vertical
-                ? { 'width': `${width}px` }
-                : { 'height': `${height}px` }),
+            // Size the document before reading the content range. Otherwise
+            // the first measure after rotation still uses the previous leaf.
+            'width': width + 'px', 'height': height + 'px',
             'padding': vertical ? `${gap / 2}px 0` : `0 ${gap / 2}px`,
             'overflow': 'hidden',
             // force wrap long words
@@ -331,6 +335,35 @@ class View {
         const vertical = this.#vertical
         const doc = this.document
         for (const el of doc.body.querySelectorAll('img, svg, video')) {
+            // A standalone illustration is one leaf, even when the publisher
+            // sets explicit pixel dimensions or a minimum height.
+            if (el.parentElement?.closest('svg')) continue
+            const wrap = el.parentElement
+            const plate = wrap?.closest('figure, .picture, .illustration') ??
+                (wrap?.matches('p,div') && wrap.childElementCount === 1 &&
+                 !wrap.textContent.trim() ? wrap : null)
+            if (plate && !vertical && this.#column && plate.querySelectorAll('img,svg,video').length === 1) {
+                const caption = plate.querySelector('figcaption') ??
+                    (plate.nextElementSibling?.matches('.imgIntro, .image-caption, [data-reader-caption]') ? plate.nextElementSibling : null)
+                const lead = plate.previousElementSibling?.matches('[data-reader-figure-lead]') ? plate.previousElementSibling : null
+                const em = parseFloat(doc.defaultView.getComputedStyle(plate).fontSize) || 16
+                const label = caption ?? lead
+                const reserve = label ? Math.min(height * .45, Math.max(4 * em, label.offsetHeight + em)) : 0
+                const available = Math.max(1, Math.floor(height - Math.max(2 * margin, 2 * em) - reserve))
+                setStylesImportant(plate, {
+                    'break-inside': 'avoid-column', 'page-break-inside': 'avoid',
+                    'text-indent': '0', 'min-height': '0', 'height': 'auto',
+                    'max-width': '100%', 'box-sizing': 'border-box',
+                    ...(caption && !plate.contains(caption) ? { 'break-after': 'avoid-column' } : {}),
+                })
+                setStylesImportant(el, {
+                    'display': 'block', 'margin-inline': 'auto', 'break-inside': 'avoid-column',
+                    'max-width': '100%', 'min-width': '0', 'min-height': '0',
+                    'max-height': available + 'px', 'height': 'auto',
+                    'object-fit': 'contain', 'box-sizing': 'border-box',
+                })
+                continue
+            }
             // preserve max size if they are already set
             const { maxHeight, maxWidth } = doc.defaultView.getComputedStyle(el)
             setStylesImportant(el, {
@@ -367,7 +400,7 @@ class View {
             this.#element.style[side] = `${expandedSize + this.#size * 2}px`
             this.#iframe.style[otherSide] = '100%'
             this.#element.style[otherSide] = '100%'
-            documentElement.style[side] = `${this.#size}px`
+
             if (this.#overlayer) {
                 this.#overlayer.element.style.margin = '0'
                 this.#overlayer.element.style.left = this.#vertical ? '0' : `${this.#size}px`
@@ -773,7 +806,9 @@ export class Paginator extends HTMLElement {
         return { height, width, margin, gap, columnWidth }
     }
     render() {
-        if (!this.#view) return
+        // A resize can arrive during srcdoc navigation, before the new
+        // chapter has a body. View.load performs its own initial layout.
+        if (!this.#view?.document?.body) return
         this.#view.render(this.#beforeRender({
             vertical: this.#vertical,
             rtl: this.#rtl,
@@ -993,6 +1028,8 @@ export class Paginator extends HTMLElement {
         }
     }
     #afterScroll(reason) {
+        // Ignore queued scroll work after the old chapter was detached.
+        if (!this.#view?.document?.body) return
         this.#updateSingleLeaf()
         const range = this.#getVisibleRange()
         this.#lastVisibleRange = range
@@ -1037,6 +1074,14 @@ export class Paginator extends HTMLElement {
                 },
             }))
             this.#view = view
+            // The grid may settle while the chapter frame was hidden. A
+            // resize callback during that interval cannot lay out its body.
+            requestAnimationFrame(() => {
+                if (this.#view !== view || this.scrolled || !view.document?.body) return
+                const root = view.document.documentElement
+                const measured = parseFloat(root.style[this.sideProp])
+                if (this.size > 0 && Math.abs(measured - this.size) > .5) this.render()
+            })
         }
         await this.scrollToAnchor((typeof anchor === 'function'
             ? anchor(this.#view.document) : anchor) ?? 0, select)

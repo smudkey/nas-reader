@@ -1,8 +1,10 @@
+import {ToolbarSearch} from './DesktopBar';
+import {desktop} from './desktop';
 import {useMenuDismiss} from './useMenuDismiss';
 import {useAdmin} from './account';
 import {lazy,Suspense,useDeferredValue,useMemo,useState} from 'react';
 import {ArrowLeft,BookOpen,Ellipsis,ListOrdered,Minus,Plus,Search,Upload} from 'lucide-react';
-import {api,askConfirm,notify,readBook,shelfContextQuery,type Book,type Shelf} from './api';
+import {api,go,askConfirm,notify,readBook,shelfContextQuery,type Book,type Shelf} from './api';
 import {Cover,Empty,Loading} from './components';
 import AddExistingToShelf from './AddExistingToShelf';
 import LibraryPager from './LibraryPager';
@@ -66,7 +68,7 @@ export default function ShelfDetailPage({shelf,books,onChange,onRefresh,onUpload
     <p>{tally.all} 本 <span aria-hidden="true">·</span> {tally.reading??0} 本在读 <span aria-hidden="true">·</span> {tally.finished??0} 本已读</p></div>
    <div className="collection-heading-actions">
     <button className="primary" type="button" onClick={()=>setAdding(true)}><Plus size={17} aria-hidden="true"/>从书库添加</button>
-    {admin&&<button type="button" onClick={onUpload}><Upload size={16} aria-hidden="true"/>上传图书</button>}
+    {admin&&!desktop&&<button type="button" onClick={onUpload}><Upload size={16} aria-hidden="true"/>{desktop?'导入图书':'上传图书'}</button>}
    </div>
   </div>
   {!managing&&resume?.book&&resume.version&&<section className="collection-resume" aria-label="继续阅读">
@@ -86,7 +88,8 @@ export default function ShelfDetailPage({shelf,books,onChange,onRefresh,onUpload
    {members.length>0&&<>
     <div className="collection-controls">
      <div className="collection-filters" role="group" aria-label="阅读状态">{states.map(([key,label])=><button key={key} type="button" aria-pressed={filter===key} onClick={()=>{setFilter(key);resetView();}}>{label} <small>{tally[key]??0}</small></button>)}</div>
-     <label className="collection-search"><Search size={16} aria-hidden="true"/><input type="search" aria-label="搜索此书单" placeholder="搜索书名或作者" value={query} onChange={e=>{setQuery(e.target.value);resetView();}}/></label>
+     <ToolbarSearch><label className="collection-search"><Search size={16} aria-hidden="true"/><input type="search" aria-label="搜索此书单" placeholder="搜索此书单" value={query} onChange={e=>{setQuery(e.target.value);resetView();}}/></label></ToolbarSearch>
+     {desktop&&query.trim()&&<button className="text-button" onClick={()=>go('/library?view=all&find='+encodeURIComponent(query.trim()))}>搜索全部书库</button>}
     </div>
     {managing&&<div className="collection-bulk" aria-label="批量管理">
      <button type="button" disabled={!visibleIds.length||busy} onClick={()=>setSelected(current=>allPicked?current.filter(id=>!visibleIds.includes(id)):[...new Set([...current,...visibleIds])])}>{allPicked?'取消本页全选':'全选本页'}</button>
@@ -115,7 +118,7 @@ export default function ShelfDetailPage({shelf,books,onChange,onRefresh,onUpload
      </li>;
     })}
    </ol>:<Empty title={members.length?'没有符合条件的图书':'这份书单还没有图书'}>
-    {members.length?<button type="button" onClick={()=>{setFilter('all');setQuery('');resetView();}}>清除筛选</button>:<p>从书库挑选图书，或上传新文件。</p>}
+    {members.length?<button type="button" onClick={()=>{setFilter('all');setQuery('');resetView();}}>清除筛选</button>:<p>从书库挑选图书，或添加新文件。</p>}
    </Empty>}
    <LibraryPager range={visible} onPage={setPage} onSize={n=>{setSize(n);setPage(1);}}/>
   </section>

@@ -46,7 +46,7 @@
 .library .book-card .cover,.book-detail-cover .cover,.offline-books .cover,.offline-detail-title .cover{
  border-radius:3px 6px 6px 3px;box-shadow:1px 3px 6px #14294020,0 1px 2px #13284426
 }
-.app-shell .cover:not(.small) strong,.offline-shelf .cover:not(.small) strong{font-family:"Songti SC","Noto Serif CJK SC",SimSun,serif;font-weight:700}
+.app-shell .cover:not(.small) strong,.offline-shelf .cover:not(.small) strong{font-family:serif;font-weight:700}
 .app-shell .cover span:empty,.offline-shelf .cover span:empty{display:none}
 .library .book-card .book-title{min-height:0;font-weight:650;line-height:1.45}
 .detail-meter,.shelf-percent{display:flex;align-items:center;gap:10px;color:var(--reading-green);font-size:13px;font-variant-numeric:tabular-nums}
@@ -113,7 +113,7 @@
  .library .book-bottom .icon-button{margin-inline-end:-4px}
  .library .library-result-meta{padding:4px 8px}
  .library .library-book-list tr{grid-template-columns:minmax(0,1fr) auto auto}
- .library .library-book-list td:nth-child(6){font-size:12px;max-width:38px}
+ .library .library-book-list td:nth-last-child(2){font-size:12px;max-width:38px}
  .shelf-percent progress{display:none}
 }
 @media(max-width:370px){
@@ -142,9 +142,6 @@
 .sync-attention button{margin-block:8px}
 
 @media(min-width:761px) and (max-width:1080px){
- .app-shell .sidebar-shelf-heading{padding:0 0 0 10px;grid-template-columns:minmax(0,1fr) 36px 38px;gap:2px}
- .app-shell .sidebar-shelf-heading h2{white-space:nowrap;font-size:16px}
- .app-shell .sidebar-shelf-action{padding-inline:2px;min-width:0}
 }
 
 

@@ -20,6 +20,39 @@ def client(tmp_path):
         yield client
 
 
+def test_cached_pdf_visuals_distinguish_white_paint_and_labelled_square_images():
+    from app.structure import supplement_pdf_visuals
+    writer = PdfWriter()
+    image = DecodedStreamObject()
+    image[NameObject('/Subtype')] = NameObject('/Image')
+    image.set_data(b'\x00')
+    ref = writer._add_object(image)
+    for data in [b'q 1 1 1 rg 0 0 600 800 re f Q', b'0 0 10 10 re f',
+                 b'480 0 0 640 60 80 cm /Pic Do',
+                 b'72 0 0 72 264 650 cm /Pic Do',
+                 b'72 0 0 72 264 70 cm /Pic Do', b'', b'72 0 0 72 20 650 cm /Pic Do']:
+        page = writer.add_blank_page(width=600, height=800)
+        page[NameObject('/Resources')] = DictionaryObject({
+            NameObject('/XObject'): DictionaryObject({NameObject('/Pic'): ref})})
+        stream = DecodedStreamObject()
+        stream.set_data(data)
+        page[NameObject('/Contents')] = writer._add_object(stream)
+    raw = io.BytesIO()
+    writer.write(raw)
+    sections = [{'n': n, 'text': text} for n, text in enumerate(
+        ['', '', '', '扫码看视频', '正文', '扫码看视频', '扫码看视频'])]
+    layout = {'sections': {str(i): [{'paragraph': 0, 'pdfBox': [.44, y, .12, .02]}]
+                           for i, y in [(3, .21), (5, .10), (6, .21)]}}
+    supplement_pdf_visuals(io.BytesIO(raw.getvalue()), sections, layout)
+    styles = layout['sections']
+    assert styles['0'][0]['pdfLeaf'] == 'blank'
+    assert not styles['1']
+    assert styles['2'][0]['pdfLeaf'] == 'visual'
+    assert styles['3'][0]['figure'] == [.44, .0975, .12, .09]
+    assert styles['5'][0]['figurePrevious'] and styles['5'][0]['figure'] == [.44, .8225, .12, .09]
+    assert 'figure' not in styles['6'][0]
+
+
 def pdf_bytes():
     writer = PdfWriter()
     page = writer.add_blank_page(width=600, height=800)
@@ -91,6 +124,27 @@ def test_pdf_native_fonts_bookmarks_and_spacing_align_with_unchanged_index(clien
     assert styles[3]['spaceBefore'] > 0 and styles[3]['indent'] is True
     assert [(e['label'], e['section'], e['level']) for e in content['outline']] == [('Chapter One', 0, 1), ('A Subheading', 0, 2)]
     assert client.get(f'/api/versions/{vid}/content').json() == original
+
+
+def test_epub_image_positions_keep_source_paragraphs_and_only_reference_packaged_images(tmp_path):
+    from app.structure import extract_layout
+    path = tmp_path / 'illustrations.epub'
+    with zipfile.ZipFile(io.BytesIO(epub_bytes())) as source, zipfile.ZipFile(path, 'w') as archive:
+        for name in source.namelist():
+            data = source.read(name)
+            if name.endswith('.opf'):
+                data = data.replace(b'</manifest>', b'<item id="pic" href="img/a%20b.jpg" media-type="image/jpeg"/></manifest>')
+            if name.endswith('chapter.xhtml'):
+                data = b'''<html><body><p>First line</p><div><img src="img/a%20b.jpg"/></div>
+                <p>Figure 1</p><img src="https://example.org/a.jpg"><img src="style.css">
+                <p>Table:</p><svg><image xlink:href="img/a%20b.jpg"/></svg></body></html>'''
+            archive.writestr(name, data)
+        archive.writestr('OPS/img/a b.jpg', b'not decoded until displayed')
+    text = 'First line\nFigure 1\nTable:'
+    hints = extract_layout(path, 'epub', [{'n': 0, 'title': '', 'text': text}])['sections']['0']
+    assert [h['paragraph'] for h in hints] == [0, 1, 2]
+    assert [h.get('imagesBefore') for h in hints] == [None, ['OPS/img/a b.jpg'], None]
+    assert [h.get('imagesAfter') for h in hints] == [None, None, ['OPS/img/a b.jpg']]
 
 
 def test_epub_nested_fragments_share_block_styles_and_native_toc(client):
@@ -287,24 +341,30 @@ def test_concurrent_old_version_opens_create_one_background_job(client):
     assert len(store.rows("SELECT * FROM jobs WHERE type='layout'")) == 1
 
 
-def test_text_import_caches_empty_layout_and_backup_roundtrip_accepts_old_backups(client, tmp_path):
+def test_restored_index_rebuilds_from_original_not_legacy_caches(client, tmp_path):
     from app.main import create_app
-    vid = upload(client, b'# Heading\n\nPlain text.', 'plain.md')
-    content = client.get(f'/api/versions/{vid}/content?structure=true').json()
-    assert content.get('layout_pending') is False
-    assert content['sections'][0]['structure'] == []
-    assert content['outline'] == []
-    assert client.app.state.store.rows('SELECT * FROM jobs') == []
+    from app.library import import_file
+    from app.worker import process_one
+    root = tmp_path / 'library'
+    root.mkdir(exist_ok=True)
+    source = root / 'plain.md'
+    source.write_text('# Heading', encoding='utf8')
+    import_file(client.app.state.store, source)
     backup = client.get('/api/backup').json()
-    assert len(backup['tables']['layouts']) == 1
-    for label, saved in [('new', backup), ('old', {**backup, 'tables': {k: v for k, v in backup['tables'].items() if k != 'layouts'}})]:
-        app = create_app(tmp_path / label, [], False)
+    assert not {'pages','layouts'} & backup['tables'].keys()
+    vid = backup['tables']['versions'][0]['id']
+    legacy = {**backup['tables'], 'pages': [{'version_id':vid,'n':0,'title':'old','text':'old'}],
+              'layouts':[{'version_id':vid,'source_hash':'old','value':'{}'}]}
+    for label, saved in [('new', backup), ('old', {**backup, 'tables':legacy})]:
+        app = create_app(tmp_path / label, [root], False)
         with TestClient(app, headers={'X-Requested-With': 'NASReader'}) as restored:
             token = (app.state.store.root / 'setup-token.txt').read_text().strip()
             restored.post('/api/auth/setup', json={'token': token, 'password': 'secure-layout-password'})
             assert restored.post('/api/restore', json=saved).status_code == 200
-            assert app.state.store.one('SELECT * FROM pages WHERE version_id=?', (vid,))['text'] == '# Heading\n\nPlain text.'
-            assert len(app.state.store.rows('SELECT * FROM layouts')) == (1 if label == 'new' else 0)
+            assert not app.state.store.one('SELECT * FROM pages')
+            assert process_one(app.state.store,[root])
+            assert app.state.store.one('SELECT * FROM pages WHERE version_id=?', (vid,))['text'] == '# Heading'
+            assert len(app.state.store.rows('SELECT * FROM layouts')) == 1
 
 
 def test_merge_restore_cannot_attach_newer_ocr_layout_to_retained_index(client):
@@ -314,6 +374,9 @@ def test_merge_restore_cannot_attach_newer_ocr_layout_to_retained_index(client):
     backup = client.get('/api/backup').json()
     # A newer OCR backup has the same original-file hash but different canonical
     # text/paragraph coordinates. Merge intentionally retains the older target.
+    with store.db() as db:
+        for table in ('pages','layouts'):
+            backup['tables'][table] = [dict(row) for row in db.execute('SELECT * FROM ' + table)]
     backup['tables']['pages'][0]['text'] = 'New OCR paragraph\nChapter One'
     newer = {'sections': {'0': [{'paragraph': 0, 'kind': 'heading', 'fontScale': 2.2}]}, 'outline': []}
     backup['tables']['layouts'][0]['value'] = json.dumps(newer)
@@ -482,3 +545,99 @@ def test_previous_layout_is_readable_while_new_hints_are_prepared(client):
     assert content['sections'][0]['structure']
     assert run_worker(client)
     assert client.get(f'/api/versions/{vid}/content?structure=true').json()['layout_pending'] is False
+
+
+def test_pdf_distinct_columns_share_one_immutable_source_line(client):
+    reader = PdfReader(io.BytesIO(pdf_bytes()))
+    writer = PdfWriter()
+    page = writer.add_page(reader.pages[0])
+    data = b''.join(
+        f'BT /F1 12 Tf {x} {y} Td ({text}) Tj ET\n'.encode()
+        for y in (700, 680, 660)
+        for x, text in [(40, 'Left paragraph of the book,'), (320, 'Right paragraph on the page.')]
+    )
+    stream = DecodedStreamObject()
+    stream.set_data(data)
+    page[NameObject('/Contents')] = writer._add_object(stream)
+    raw = io.BytesIO()
+    writer.write(raw)
+    vid = upload(client,raw.getvalue(),'columns.pdf')
+    original = client.get(f'/api/versions/{vid}/content').json()['sections'][0]['text']
+    assert run_worker(client)
+    section = client.get(f'/api/versions/{vid}/content?structure=true').json()['sections'][0]
+    assert section['text'] == original
+    assert len(section['structure']) == 3
+    for line, hint in zip(original.splitlines(),section['structure']):
+        assert line[hint['pdfSplit']:].startswith('Right')
+        assert line[:hint['pdfSplit']].strip() == 'Left paragraph of the book,'
+
+
+def test_running_headers_with_counters_require_consistent_offsets():
+    from app.book_typography import collect_typography
+    labels = ['河流地理 11', '河流地理 12', '河流地理 13', '河流地理 27', '河流地理 2025']
+    pages = [{'n': n, 'text': label+'\n正文中间\n下一句。'} for n, label in enumerate(labels)]
+    layout = {'sections': {str(n): [{'paragraph': 0, 'pdfBox': [.2, .06, .3, .04]}] for n in range(5)}}
+    collect_typography(pages, layout, 'pdf')
+    assert [row[0].get('runningMargin', False) for row in layout['sections'].values()] == [True, True, True, False, False]
+
+
+def test_resume_gets_whole_book_statistics_and_reuses_geometry(client, monkeypatch):
+    from app import structure
+    reader = PdfReader(io.BytesIO(pdf_bytes()))
+    writer = PdfWriter()
+    for _ in range(4):
+        writer.add_page(reader.pages[0])
+    raw = io.BytesIO()
+    writer.write(raw)
+    vid = upload(client, raw.getvalue(), 'whole-book.pdf')
+    assert run_worker(client)
+    store = client.app.state.store
+    source = store.one('SELECT hash FROM versions WHERE id=?', (vid,))['hash']
+    hints = [{'paragraph': 0, 'pdfBox': [.2, .04, .2, .02], 'fontScale': .9},
+             {'paragraph': 1, 'fontScale': 1.1, 'weight': 700},
+             {'paragraph': 2, 'fontScale': 1},
+             {'paragraph': 3, 'fontScale': 1}]
+    old = {'sections': {str(i): hints for i in range(4)}, 'outline': []}
+    with store.db() as db:
+        db.execute('UPDATE layouts SET source_hash=?,value=? WHERE version_id=?',
+                   (source+':layout-3', json.dumps(old), vid))
+        for i in range(4):
+            db.execute('UPDATE pages SET text=? WHERE version_id=? AND n=?',
+                       (f'河流地理\n湖泊观察{i}\n'+'这是对河流的详细描述。'*6+'\n河流地理', vid, i))
+    path = f'/api/versions/{vid}/content?structure=true&start=2&limit=1'
+    waiting = client.get(path).json()
+    assert waiting['layout_pending'] and waiting['sections'][0]['structure'] == hints
+    monkeypatch.setattr(structure, 'extract_layout', lambda *_: pytest.fail('must reuse revision 3'))
+    assert run_worker(client)
+    page = client.get(path).json()
+    assert not page['layout_pending'] and len(page['sections']) == 1
+    assert page['typography']['22:1:0']['sections'] == 4
+    assert page['typography']['22:1:0']['distinct'] == 3
+    assert page['typography'] == client.get(f'/api/versions/{vid}/content?structure=true').json()['typography']
+    assert page['sections'][0]['structure'][0]['runningMargin']
+    assert 'runningMargin' not in page['sections'][0]['structure'][3]
+    assert page['sections'][0]['text'] == waiting['sections'][0]['text']
+
+
+def test_resume_pdf_keeps_previous_layout_until_geometry_ready(client):
+    reader = PdfReader(io.BytesIO(pdf_bytes()))
+    writer = PdfWriter()
+    for _ in range(2):
+        writer.add_page(reader.pages[0])
+    raw = io.BytesIO()
+    writer.write(raw)
+    vid = upload(client,raw.getvalue(),'resume.pdf')
+    assert run_worker(client)
+    store = client.app.state.store
+    version = store.one('SELECT * FROM versions WHERE id=?',(vid,))
+    old = {'sections':{'1':[{'paragraph':0,'fontScale':1.4}]},'outline':[]}
+    store.run('UPDATE layouts SET source_hash=?, value=? WHERE version_id=?',
+              (version['hash']+':layout-2',json.dumps(old),vid))
+    path = f'/api/versions/{vid}/content?structure=true&start=1&limit=1'
+    waiting = client.get(path).json()
+    assert waiting['layout_pending'] and waiting['sections'][0]['structure']==old['sections']['1']
+    assert run_worker(client)
+    updated = client.get(path).json()
+    assert not updated['layout_pending']
+    assert 'pdfBox' in updated['sections'][0]['structure'][0]
+    assert waiting['sections'][0]['text']==updated['sections'][0]['text']

@@ -1,4 +1,5 @@
 import {getContent,getLocalData,updateLocalData} from './offline-db.mjs';
+import {readingSummary} from './book-info.mjs';
 import {visibleNotes} from './offline-state.mjs';
 import {matchesCatalog} from '@reader/catalogFacets.ts';
 import {findReaderMatches} from '@reader/readerSearch.ts';
@@ -34,20 +35,23 @@ export async function localShelves(books,{action,id,rule,revision,page=1}){
  if(action==='list')return {items:await getLocalData(smartKey)??[]};
  if(action==='match'){
   const selected=books.filter(({book,state,version})=>
-   (!rule.status||rule.status===(state?.status??book.status))&&
+   (!rule.status||rule.status===readingSummary(book,state).status)&&
    (!rule.format||rule.format===(version.format==='markdown'?'md':version.format))&&
    (!rule.favorite||book.favorite)&&(!rule.annotated||visibleNotes(state).length>0)&&
-   matchesCatalog(book,rule.keyword,null));
+   (!rule.topic||rule.topic===(book.topic||'待分类'))&&
+   matchesCatalog(book,rule.keyword,rule.tag?{kind:'tag',value:rule.tag}:null));
   const time=entry=>rule.sort==='progress'?entry.state?.openedAt??entry.state?.base:entry.addedAt??entry.book.created;
   selected.sort((a,b)=>rule.sort==='title'?a.book.title.localeCompare(b.book.title,'zh'):
     (time(b)??'').localeCompare(time(a)??'')||a.key.localeCompare(b.key));
   return {total:selected.length,books:selected.slice((page-1)*pageSize,page*pageSize).map(entry=>({
-   ...entry.book,localKey:entry.key,status:entry.state.status??entry.book.status,versions:[entry.version]
+   ...entry.book,localKey:entry.key,status:readingSummary(entry.book,entry.state).status,versions:[entry.version]
   }))};
  }
  const saved={id:id||crypto.randomUUID(),rule,revision:crypto.randomUUID()};
  await updateLocalData(smartKey,(items=[])=>{
   if(id&&!items.some(item=>item.id===id&&item.revision===revision))throw new Error('书单已变化，请刷新后再试。');
+  if(action==='save'&&rule.pinned&&items.filter(row=>row.id!==id&&row.rule.pinned).length>=3)
+   throw new Error('首页最多固定 3 个智能书单，请先取消其他固定。');
   return action==='delete'?items.filter(item=>item.id!==id):id?items.map(item=>item.id===id?saved:item):[...items,saved];
  });
  return saved;

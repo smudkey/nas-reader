@@ -12,6 +12,6 @@ async function change(request:WishAction){
 
 export default function WishlistPage({onCount,count}:{onCount:(count:number)=>void;count:number}){
  return <section className="page wishlist-page"><h1>心愿单</h1>
-  <WishlistPanel scope="NAS 心愿单" load={load} change={change} refreshKey={count} poll onCount={onCount} onOpen={id=>go('/book/'+id)}/>
+  <WishlistPanel scope="书库心愿单" load={load} change={change} refreshKey={count} poll onCount={onCount} onOpen={id=>go('/book/'+id)}/>
  </section>;
 }

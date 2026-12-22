@@ -32,6 +32,28 @@ class FnOSDataTests(unittest.TestCase):
             self.assertEqual(path.read_bytes(),b'old reader data')
         self.assertEqual(extra.stat().st_uid,0)
 
+    @unittest.skipUnless(getattr(os,'geteuid',lambda: -1)()==0, 'Root fixture needs to change ownership')
+    def test_repair_pins_upload_directories_without_changing_originals(self):
+        for name in ('uploads','mobile-incoming','derived'):
+            folder=self.data/name
+            folder.mkdir(mode=0o500)
+            (folder/'fixture').write_bytes(b'preserve me')
+        repair(self.data,1000,1001)
+        for folder in self.data.iterdir():
+            info=folder.stat()
+            self.assertEqual((info.st_uid,info.st_gid,info.st_mode & 0o777),(1000,1001,0o700))
+            self.assertEqual((folder/'fixture').stat().st_uid,0)
+            self.assertEqual((folder/'fixture').read_bytes(),b'preserve me')
+
+    def test_repair_rejects_redirected_uploads_before_any_change(self):
+        other=self.root/'documents'
+        other.mkdir()
+        (self.data/'uploads').symlink_to(other,target_is_directory=True)
+        before=(other.stat().st_uid,self.data.stat().st_uid)
+        with self.assertRaises((ValueError,OSError)):
+            repair(self.data,1000,1000)
+        self.assertEqual(before,(other.stat().st_uid,self.data.stat().st_uid))
+
     def test_repair_rejects_external_database_symlinks_and_hardlinks(self):
         other=self.root/'original'
         other.write_bytes(b'leave me alone')

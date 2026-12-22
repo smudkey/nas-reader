@@ -20,10 +20,13 @@ from pypdf import PdfReader
 from .storage import now, uid
 
 LAYOUT_REVISION = 2
+PDF_LAYOUT_REVISION = 5
+EPUB_LAYOUT_REVISION = 4
 
 
 def layout_source_key(version):
-    return f"{version['hash']}:layout-{LAYOUT_REVISION}"
+    revision = {'pdf': PDF_LAYOUT_REVISION, 'epub': EPUB_LAYOUT_REVISION}.get(version['format'], LAYOUT_REVISION)
+    return f"{version['hash']}:layout-{revision}"
 
 
 def queue_layout(store, version, *, refresh=False, parent_id=None):
@@ -113,6 +116,157 @@ def extract_layout(path, fmt, sections, cancelled=None, progress=None):
     return {'sections': {}, 'outline': []}
 
 
+def _pdf_advance(text, size):
+    return size * sum(.3 if char.isspace() else
+                      1 if unicodedata.east_asian_width(char) in ('W', 'F') else .52
+                      for char in text.strip())
+
+
+def _pdf_line_hint(text, runs, bounds):
+    # Both the NAS and phone record normalized line geometry. Never split the
+    # stored string: search and old notes still address its UTF-16 offsets.
+    if not bounds or len(runs) not in (1, 2) or not all(r['geometry'] for r in runs):
+        return {}
+    left, top, width, height = bounds
+    a = runs[0]
+    x, y = (a['x'] - left) / width, (top - a['y']) / height
+    if not (0 <= x < 1 and 0 <= y <= 1):
+        return {}
+    if len(runs) == 1:
+        return {'pdfBox': [round(v, 5) for v in (x, y, _pdf_advance(text, a['size']) / width, a['size'] / height)]}
+    b = runs[1]
+    right = (b['x'] - left) / width
+    if not (x < .32 and .46 < right < .73 and right - x > .31
+            and abs(a['y'] - b['y']) <= a['size'] * .45
+            and abs(b['size'] / a['size'] - 1) < .1
+            and a['x'] + _pdf_advance(a['text'], a['size']) + a['size'] < b['x']):
+        return {}
+    first, second = a['text'].strip(), b['text'].strip()
+    if not first or not second or not text.lstrip().startswith(first) or not text.rstrip().endswith(second):
+        return {}
+    cut = len(text.rstrip()) - len(second)
+    if text[:cut].strip() != first:
+        return {}
+    return {'pdfSplit': len(text[:cut].encode('utf-16-le')) // 2}
+
+
+_SCAN_LABEL = re.compile(r'^(?:请|請)?(?:扫[描]?码|掃[描]?碼|扫描二维码|掃描二維碼)(?:看|观看|觀看|阅读|閱讀|获取|獲取|下载|下載|收听|收聽|学习|學習|播放|查看|访问|訪問|听|聽).{1,14}$')
+
+
+def _white_leaf(page):
+    """Prove no visible paint. Unknown operators, forms and annotations are not blank."""
+    if page.get('/Annots'):
+        return False
+    content = page.get_contents()
+    if content is None:
+        return True
+    white, stack = False, []
+    for args, op in content.operations:
+        if op == b'q':
+            stack.append(white)
+        elif op == b'Q':
+            if not stack:
+                return False
+            white = stack.pop()
+        elif op in (b'rg', b'g'):
+            white = len(args) == (3 if op == b'rg' else 1) and all(v == 1 for v in args)
+        elif op in (b'f', b'f*', b'F'):
+            if not white:
+                return False
+        elif op not in (b'cm', b're', b'W', b'W*', b'n', b'RG', b'G', b'gs'):
+            return False
+    return not stack
+
+
+def _pdf_page_images(page, visitor=None):
+    box = page.cropbox
+    width, height = float(box.width), float(box.height)
+    images = (page.get('/Resources') or {})
+    if hasattr(images, 'get_object'):
+        images = images.get_object()
+    images = images.get('/XObject', {}) if isinstance(images, dict) else {}
+    if hasattr(images, 'get_object'):
+        images = images.get_object()
+    rects = []
+
+    def image(op, args, cm, tm):
+        if page.rotation or width <= 0 or height <= 0 or op != b'Do' or not args or len(rects) >= 32:
+            return
+        try:
+            if images[args[0]].get_object().get('/Subtype') != '/Image':
+                return
+            a, b, c, d, x, y = map(float, cm)
+            left, top = (x - float(box.left))/width, (float(box.top) - y - d)/height
+            w, h = a/width, d/height
+            if (abs(b)+abs(c) < .01 and 0 <= left < 1 and 0 <= top < 1
+                    and .055 <= w <= 1-left+.001 and .055 <= h <= 1-top+.001):
+                rects.append((y, (left, top, w, h)))
+        except (TypeError, KeyError, ValueError, AttributeError, IndexError):
+            return
+
+    page.extract_text(visitor_text=visitor, visitor_operand_before=image)
+    return rects
+
+
+def supplement_pdf_visuals(source, sections, layout, cancelled=None, reader=None, by_page=None):
+    """Only revisit pages without text or with a printed scan label, including old caches."""
+    def images_at(index):
+        if by_page and index in by_page:
+            return by_page[index][2]
+        return _pdf_page_images(reader.pages[index])
+
+    for section in sections:
+        _check_cancel(cancelled)
+        text, n = section['text'], section['n']
+        empty = not text.strip()
+        if not empty and '扫' not in text and '掃' not in text:
+            continue
+        labels = [i for i, line in enumerate(_paragraphs(text)) if _SCAN_LABEL.fullmatch(_compact(line))]
+        if not empty and not labels:
+            continue
+        if reader is None:
+            reader = PdfReader(source)
+            if reader.is_encrypted and not reader.decrypt(''):
+                return
+        if n >= len(reader.pages):
+            continue
+        page = reader.pages[n]
+        styles = layout['sections'].setdefault(str(n), [])
+        if empty and _white_leaf(page):
+            layout['sections'][str(n)] = [{'paragraph': 0, 'pdfLeaf': 'blank'}]
+            continue
+        box = page.cropbox
+        width, height = float(box.width), float(box.height)
+        if page.rotation or width <= 0 or height <= 0:
+            continue
+        rects = [rect for _, rect in images_at(n)]
+        if empty and len(rects) == 1 and rects[0][2]*rects[0][3] >= .25:
+            # Keep the entire leaf, including possible vector labels. This
+            # is presentation metadata, not a decision to disable OCR.
+            layout['sections'][str(n)] = [{'paragraph': 0, 'pdfLeaf': 'visual'}]
+        for style in styles:
+            if style['paragraph'] not in labels or not style.get('pdfBox') or style.get('figure'):
+                continue
+            x, y, w, _ = style['pdfBox']
+            candidates = [(l,t,a,b) for l,t,a,b in rects
+                          if .8 <= a*width/(b*height) <= 1.25 and a <= .35
+                          and -.01 <= y-t-b <= .085 and abs(x+w/2-l-a/2) < .08]
+            previous = False
+            if not candidates and n > 0 and y < .15:
+                # A caption alone at the top may belong to a small code at
+                # the foot of the preceding leaf. Require matching geometry.
+                prior = reader.pages[n-1]
+                if not prior.rotation and prior.cropbox == box:
+                    candidates = [(l,t,a,b) for _, (l,t,a,b) in images_at(n-1)
+                                  if .8 <= a*width/(b*height) <= 1.25 and a <= .35
+                                  and t+b >= .85 and abs(x+w/2-l-a/2) < .06]
+                    previous = True
+            if len(candidates) == 1:
+                if previous:
+                    style['figurePrevious'] = True
+                style['figure'] = [round(v,5) for v in candidates[0]]
+
+
 def _pdf_layout(path, sections, cancelled, progress):
     reader = PdfReader(path)
     if reader.is_encrypted and not reader.decrypt(''):
@@ -140,36 +294,11 @@ def _pdf_layout(path, sections, cancelled, progress):
                             'geometry': len([line for line in text.splitlines() if line.strip()]) == 1,
                             'font': str(font.get('/BaseFont','')) if font else ''})
 
-        # Native image placement is a source coordinate, not an extracted file.
-        # Ignore backgrounds, full-page scans, tiny ornaments and rotated pages.
-        figures = []
         box = page.cropbox
         width, height = float(box.width), float(box.height)
-        images = (page.get('/Resources') or {})
-        if hasattr(images, 'get_object'):
-            images = images.get_object()
-        images = images.get('/XObject', {}) if isinstance(images, dict) else {}
-        if hasattr(images, 'get_object'):
-            images = images.get_object()
-
-        def visit_image(op, args, cm, tm):
-            if op != b'Do' or not args or page.rotation or width <= 0 or height <= 0 or len(figures) >= 10:
-                return
-            try:
-                if images[args[0]].get_object().get('/Subtype') != '/Image':
-                    return
-                a,b,c,d,x,y = map(float, cm)
-                left = (x - float(box.left)) / width
-                top = (float(box.top) - y - d) / height
-                w,h = a / width, d / height
-                if (abs(b)+abs(c)<.01 and 0 <= left < 1 and 0 <= top < 1 and
-                        .24 <= w <= 1-left+.001 and .08 <= h <= 1-top+.001 and w*h < .72):
-                    figures.append((y, [round(v,5) for v in (left,top,w,h)]))
-            except (TypeError, KeyError, ValueError, AttributeError, IndexError):
-                return
-
-        page.extract_text(visitor_text=visitor, visitor_operand_before=visit_image)
-        by_page[n] = (records, center_x, figures)
+        figures = _pdf_page_images(page, visitor)
+        bounds = None if page.rotation or width <= 0 or height <= 0 else (float(box.left), float(box.top), width, height)
+        by_page[n] = (records, center_x, figures, bounds)
         for record in records:
             weights[round(record['size'], 2)] += len(_compact(record['text']))
         if progress:
@@ -185,7 +314,7 @@ def _pdf_layout(path, sections, cancelled, progress):
             body = size
             break
     larger = sorted([size for size in weights if size / body >= 1.15], reverse=True)
-    for n, (records, center_x, figures) in by_page.items():
+    for n, (records, center_x, figures, bounds) in by_page.items():
         _check_cancel(cancelled)
         baseline = min((record['x'] for record in records if abs(record['size'] / body - 1) < .1), default=0)
         styles = []
@@ -198,6 +327,7 @@ def _pdf_layout(path, sections, cancelled, progress):
             text = paragraphs[paragraph]
             heading = font_scale >= 1.15 and len(text.strip()) <= 200
             style = {'paragraph': paragraph, 'fontScale': font_scale}
+            style.update(_pdf_line_hint(text, runs, bounds))
             if re.search(r'bold|semibold|black|demi|heavy', record['font'], re.I):
                 style['weight'] = 700
             if re.search(r'italic|oblique', record['font'], re.I):
@@ -209,8 +339,7 @@ def _pdf_layout(path, sections, cancelled, progress):
             if geometry:
                 style['group'] = f'p{n}:{paragraph}'
                 # Only infer centering on short display lines with a strong geometric signal.
-                advance = record['size'] * sum(.3 if char.isspace() else
-                    1 if unicodedata.east_asian_width(char) in ('W','F') else .52 for char in text.strip())
+                advance = _pdf_advance(text, record['size'])
                 if (heading and len(text.strip()) <= 80 and record['x'] - baseline > 2 * body
                         and abs(record['x'] + advance / 2 - center_x) < body * 1.35):
                     style['align'] = 'center'
@@ -220,7 +349,9 @@ def _pdf_layout(path, sections, cancelled, progress):
                 if previous and previous['geometry']:
                     gap = previous['record']['y'] - record['y']
                     if gap > body * 1.7:
-                        style['spaceBefore'] = _bounded(gap / body - 1.25, 0, 3)
+                        style['spaceBefore'] = _bounded(gap / body - 1.35, 0, 1.3)
+                        if gap > body * 2.2:
+                            style['joinPrevious'] = False
                     prev_text = previous['text'].rstrip()
                     if (not heading and previous['style'].get('kind') != 'heading'
                             and .7 * body <= gap <= 1.7 * body
@@ -234,13 +365,17 @@ def _pdf_layout(path, sections, cancelled, progress):
             coordinates.append((record['y'],style))
             previous = {'style': style, 'record': record, 'text': text, 'geometry': geometry}
         for y, rect in figures:
+            if rect[2] < .24 or rect[3] < .08 or rect[2]*rect[3] >= .72:
+                continue
             if not coordinates:
                 break
             # The caption normally sits immediately below the image.
             below = [item for item in coordinates if item[0] <= y + body*.5]
             _,style = min(below or coordinates, key=lambda item: abs(item[0]-y))
-            style.setdefault('figure',rect)
+            style.setdefault('figure', [round(v,5) for v in rect])
         result['sections'][str(n)] = styles
+
+    supplement_pdf_visuals(path, sections, result, cancelled, reader, by_page)
 
     def bookmarks(items, level=1):
         for item in items:
@@ -394,6 +529,9 @@ def _ordered_markers(soup):
 
 
 def _epub_layout(path, sections, cancelled, progress):
+    import io
+    from PIL import Image
+    from .covers import CoverError, _member_name
     result = {'sections': {}, 'outline': []}
     indexed = {section['n']: section for section in sections}
     targets = {}
@@ -407,6 +545,34 @@ def _epub_layout(path, sections, cancelled, progress):
         root = ET.fromstring(archive.read(opf))
         base = posixpath.dirname(opf)
         manifest = {element.attrib['id']: element.attrib for element in root.iter() if element.tag.endswith('}item')}
+        images = set()
+        for item in manifest.values():
+            if item.get('media-type', '').lower().startswith('image/'):
+                try:
+                    image = _member_name(opf, item.get('href', ''))
+                except (ValueError, CoverError):
+                    continue
+                if image in archive.NameToInfo and archive.getinfo(image).file_size <= 32 * 1024 * 1024:
+                    images.add(image)
+        # A small header is enough for common illustrations. Cap both the
+        # number of seeks and bytes, and never decode pixels while indexing.
+        shapes = {}
+
+        def image_hint(member):
+            if member in shapes:
+                return shapes[member]
+            if len(shapes) >= 512:
+                return member
+            shapes[member] = member
+            try:
+                with archive.open(member) as stream:
+                    header = stream.read(8192)
+                with Image.open(io.BytesIO(header), formats=('JPEG', 'PNG', 'GIF', 'WEBP')) as image:
+                    if image.width > 0 and image.height > 0:
+                        shapes[member] = {'path': member, 'ratio': round(image.width / image.height, 4)}
+            except (OSError, ValueError, Image.DecompressionBombError, zipfile.BadZipFile):
+                pass  # Unknown dimensions still get a bounded, zoomable slot.
+            return shapes[member]
         spine = [element for element in root.iter() if element.tag.endswith('}itemref')]
         for n, itemref in enumerate(spine):
             _check_cancel(cancelled)
@@ -478,6 +644,7 @@ def _epub_layout(path, sections, cancelled, progress):
             for element in soup(['script', 'style', 'iframe', 'object']):
                 element.decompose()
             records = []
+            illustrations = []
             blocks = {}
             heading_labels = {}
             previous_raw_group = None
@@ -486,6 +653,17 @@ def _epub_layout(path, sections, cancelled, progress):
             hard_break = False
             for string in soup.descendants:
                 _check_cancel(cancelled)
+                if getattr(string, 'name', None) in ('img', 'image'):
+                    href = string.get('src') or string.get('href') or string.get('xlink:href')
+                    if not href or string.find_parent(['noscript', 'template']) or string.has_attr('hidden'):
+                        continue
+                    try:
+                        image = _member_name(name, href)
+                    except (ValueError, CoverError):
+                        continue
+                    if image in images:
+                        illustrations.append((len(records), image_hint(image)))
+                    continue
                 if getattr(string,'name',None) == 'br':
                     hard_break = True
                     continue
@@ -553,13 +731,19 @@ def _epub_layout(path, sections, cancelled, progress):
                     hint['indent'] = length > 0
                     hint['firstIndent'] = _bounded(length / size,0,4)
                 anchors = [element.get('id') for element in [parent, *parent.parents] if element.get('id')]
-                records.append({'text': str(string).strip(), 'hint': hint, 'anchors': anchors, 'label': heading_labels.get(key, '')})
+                records.append({'text': str(string).strip(), 'hint': hint, 'anchors': anchors, 'label': heading_labels.get(key, ''), 'position': len(records)})
             hints = []
+            image_index = 0
             previous_group = None
             previous_record = None
             for paragraph, runs in _aligned(indexed[n]['text'], records, cancelled):
                 hint = dict(runs[0]['hint'])
                 hint['paragraph'] = paragraph
+                # Only store member names. Preserve text and note coordinates,
+                # and read actual pixels only when the illustration is visible.
+                while image_index < len(illustrations) and illustrations[image_index][0] <= runs[0]['position']:
+                    hint.setdefault('imagesBefore', []).append(illustrations[image_index][1])
+                    image_index += 1
                 if previous_group == hint['group']:
                     hint['joinPrevious'] = True
                     if runs[0] is previous_record and hint['kind'] != 'code':
@@ -574,6 +758,10 @@ def _epub_layout(path, sections, cancelled, progress):
                 for run in runs:
                     for anchor in run['anchors']:
                         targets.setdefault((name, anchor), paragraph)
+            if image_index < len(illustrations):
+                if not hints:
+                    hints.append({'paragraph': 0})
+                hints[-1]['imagesAfter'] = [path for _, path in illustrations[image_index:]]
             result['sections'][str(n)] = hints
             if progress:
                 progress(n + 1)

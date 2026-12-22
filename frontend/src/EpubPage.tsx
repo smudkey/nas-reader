@@ -1,9 +1,13 @@
 import {epubSource} from './epubSource';
+import {RequestError} from './request';
 import {onlineEpub} from './readerParts';
 import {forwardRef,useEffect,useImperativeHandle,useRef,useState} from 'react';
 import {notify,type Note,type Preferences} from './api';
-import {bindReadingTouch,createNavigationQueue,createReadingInput,type ReadingGesture} from './readerNavigation';
+import {bindReadingTouch,createNavigationQueue,createReadingInput,insideFigure,type ReadingGesture} from './readerNavigation';
+import EpubImagePreview from './EpubImagePreview';
 import {observePassageSelection} from './readerSelection';
+import {attachDeviceFont} from './readerFonts';
+import {markEpubHeadings} from './epubHeadings';
 import {epubStyleSheets} from './epubAppearance';
 import type {EpubLayout} from './readerLayout';
 
@@ -11,21 +15,23 @@ export type EpubHandle={turn:(direction:number)=>Promise<void>;forward:()=>Promi
 type EpubLocation={index:number;visibleCfi:string;resumeCfi:string;fraction?:number;toc?:{href?:string;label?:string};atEnd:boolean};
 type Navigation={kind:'forward'}|{kind:'turn';value:number}|{kind:'seek';value:number}|{kind:'locate';value:string|number};
 import type {EpubMatch} from './readerSearch';
-type Props={versionId:string;localFile?:string;section:number;target?:string;paperWidth:number|null;columns?:1|2;prefs:Preferences;notes:Note[];canSwipe:()=>boolean;onSelection:(quote:string,anchor:Note['anchor'],clear:()=>void)=>void;onLocation:(location:EpubLocation)=>void;onLayout:(layout:EpubLayout)=>void;onSpread:(spread:boolean)=>void;onInteraction:()=>void;onBlankTap:()=>void;onGesture:(gesture:ReadingGesture|null)=>void;onKey:(event:KeyboardEvent)=>void};
+type Props={onUnavailable:(detail:string)=>boolean;versionId:string;localFile?:string;section:number;target?:string|{summary:string};paperWidth:number|null;columns?:1|2;prefs:Preferences;notes:Note[];canSwipe:()=>boolean;onSelection:(quote:string,anchor:Note['anchor'],clear:()=>void)=>void;onLocation:(location:EpubLocation)=>void;onLayout:(layout:EpubLayout)=>void;onSpread:(spread:boolean)=>void;onInteraction:()=>void;onBlankTap:()=>void;onGesture:(gesture:ReadingGesture|null)=>void;onKey:(event:KeyboardEvent)=>void};
 
-export default forwardRef<EpubHandle,Props>(function EpubPage({versionId,localFile,section,target,paperWidth,columns=1,prefs,notes,canSwipe,onSelection,onLocation,onLayout,onSpread,onInteraction,onBlankTap,onGesture,onKey},ref){
+export default forwardRef<EpubHandle,Props>(function EpubPage({onUnavailable,versionId,localFile,section,target,paperWidth,columns=1,prefs,notes,canSwipe,onSelection,onLocation,onLayout,onSpread,onInteraction,onBlankTap,onGesture,onKey},ref){
+ const font=useRef(prefs.font);font.current=prefs.epubTypography==='custom'?prefs.font:undefined;
  const host=useRef<HTMLDivElement>(null);
  const view=useRef<any>(null);
  const selectedCfis=useRef(new Set<string>());
  const navigation=useRef<ReturnType<typeof createNavigationQueue<Navigation>>|null>(null);
  const beforeMount=useRef<Navigation|null>(null);
  const [error,setError]=useState('');
+ const [image,setImage]=useState('');
  const [status,setStatus]=useState('正在载入原书排版…');
  const [ready,setReady]=useState(false);
  const [layout,setLayout]=useState<EpubLayout>('reflow'),[spread,setSpread]=useState(false),[singleLeaf,setSingleLeaf]=useState(false);
  const layoutRef=useRef<EpubLayout>('reflow');
- const callbacks=useRef({onSelection,onLocation,onLayout,onSpread,onInteraction,onBlankTap,onGesture,onKey,notes,canSwipe});
- callbacks.current={onSelection,onLocation,onLayout,onSpread,onInteraction,onBlankTap,onGesture,onKey,notes,canSwipe};
+ const callbacks=useRef({onUnavailable,onSelection,onLocation,onLayout,onSpread,onInteraction,onBlankTap,onGesture,onKey,notes,canSwipe});
+ callbacks.current={onUnavailable,onSelection,onLocation,onLayout,onSpread,onInteraction,onBlankTap,onGesture,onKey,notes,canSwipe};
  const reportLayout=(kind:EpubLayout)=>{
   layoutRef.current=kind;setLayout(kind);callbacks.current.onLayout(kind);
  };
@@ -74,7 +80,7 @@ export default forwardRef<EpubHandle,Props>(function EpubPage({versionId,localFi
   });
   navigation.current=queue;
   if(beforeMount.current){void queue.submit(beforeMount.current);beforeMount.current=null;}
-  const timeout=setTimeout(()=>{if(active)setError('原书排版载入超时，请切换到纯文字模式继续阅读。');},20000);
+  const timeout=setTimeout(()=>{if(active)setError('原书排版载入超时，请切换到图文重排继续阅读。');},20000);
   const url='/vendor/foliate-js-78914ae-r1/view.js';const overlayUrl='/vendor/foliate-js-78914ae-r1/overlayer.js';
   Promise.all([import(/* @vite-ignore */url),import(/* @vite-ignore */overlayUrl),localFile?epubSource(localFile,true,download.signal):onlineEpub(versionId,download.signal)]).then(async([,overlay,book])=>{
    if(!active)return;
@@ -83,6 +89,8 @@ export default forwardRef<EpubHandle,Props>(function EpubPage({versionId,localFi
     if(!active)return;
     const {doc,index}=event.detail;setStatus('');
     if(!element.isFixedLayout){
+     markEpubHeadings(doc);
+     attachDeviceFont(doc,font.current);
      const vertical=/^vertical-/.test(doc.defaultView?.getComputedStyle(doc.body||doc.documentElement).writingMode||'');
      reportLayout(vertical?'vertical':'reflow');
     }
@@ -98,6 +106,21 @@ export default forwardRef<EpubHandle,Props>(function EpubPage({versionId,localFi
      const width=renderer.hasAttribute('data-single-leaf')?renderer.size/2:box?.width||0;
      const inset=((box?.width||0)-width)/2;
      return{left:(box?.left||0)+inset-(frame?.left??box?.left??0),width,blocked:!active};
+    };
+    // Let the same gesture recognizer arbitrate between tap, selection,
+    // swipe and edge turn. A letterboxed margin is not part of the picture.
+    const dispatch=(action:ReadingGesture|null,target:EventTarget|null,x:number,y:number)=>{
+     if(action?.action==='controls'&&active&&!element.isFixedLayout){
+      const img=(target as Element)?.closest?.<HTMLImageElement>('img[data-reader-illustration]');
+      if(img&&!interactive(img)&&img.complete&&/^(?:blob:|data:image\/)/i.test(img.currentSrc)){
+       const box=img.getBoundingClientRect();
+       if(insideFigure(x-box.left,y-box.top,box.width,box.height,img.naturalWidth,img.naturalHeight)){
+        setImage(img.currentSrc);
+        return;
+       }
+      }
+     }
+     callbacks.current.onGesture(action);
     };
     const disposeSelection=observePassageSelection(doc,()=>doc.documentElement,()=>{
      if(!active||!doc.defaultView?.frameElement?.isConnected)return;
@@ -115,7 +138,7 @@ export default forwardRef<EpubHandle,Props>(function EpubPage({versionId,localFi
      event.stopImmediatePropagation();if(phase==='touchstart')callbacks.current.onInteraction();
      for(const touch of Array.from(event.changedTouches)){
       const point=touchSample(touch,event.target);
-      if(phase==='touchstart')gesture.start('touch',point);else if(phase==='touchmove'){if(gesture.move('touch',point,context()))claimed=true;}else if(phase==='touchcancel')gesture.cancel('touch',touch.identifier);else callbacks.current.onGesture(gesture.end('touch',point,context()));
+      if(phase==='touchstart')gesture.start('touch',point);else if(phase==='touchmove'){if(gesture.move('touch',point,context()))claimed=true;}else if(phase==='touchcancel')gesture.cancel('touch',touch.identifier);else dispatch(gesture.end('touch',point,context()),event.target,point.x,point.y);
      }
      return claimed&&callbacks.current.canSwipe();
     };
@@ -127,10 +150,10 @@ export default forwardRef<EpubHandle,Props>(function EpubPage({versionId,localFi
     doc.addEventListener('pointerdown',(event:PointerEvent)=>gesture.start('pointer',sample(event)),true);
     doc.addEventListener('pointermove',(event:PointerEvent)=>gesture.move('pointer',sample(event)),true);
     doc.addEventListener('pointercancel',(event:PointerEvent)=>gesture.cancel('pointer',event.pointerId),true);
-    doc.addEventListener('pointerup',(event:PointerEvent)=>callbacks.current.onGesture(gesture.end('pointer',sample(event),context())),true);
+    doc.addEventListener('pointerup',(event:PointerEvent)=>dispatch(gesture.end('pointer',sample(event),context()),event.target,event.clientX,event.clientY),true);
     doc.addEventListener('click',(event:MouseEvent)=>{
      const target=event.target as Element;
-     callbacks.current.onGesture(gesture.click(sample(event),context(),event.detail===0));
+     dispatch(gesture.click(sample(event),context(),event.detail===0),target,event.clientX,event.clientY);
      if(!interactive(target)&&(!target?.closest?.('p,h1,h2,h3,h4,h5,h6,li,blockquote,table,pre,figure,svg,img')||!target.textContent?.trim()))
       callbacks.current.onBlankTap();
     },true);
@@ -157,9 +180,23 @@ export default forwardRef<EpubHandle,Props>(function EpubPage({versionId,localFi
     element.renderer.setAttribute('flow','paginated');
     element.renderer.setAttribute('max-column-count','1');
    }
-   await element.goTo(target||section);
+   if(typeof target==='object'&&!element.isFixedLayout){
+    // Use the last matching label inside the requested spine item. The
+    // preceding text page may start in another chapter.
+    await element.renderer.goTo({index:section,anchor:(doc:Document)=>{
+     const labels=Array.from(doc.querySelectorAll('p,h1,h2,h3,h4,h5,h6,[role="heading"]'));
+     return labels.reverse().find(el=>el.textContent?.trim()===target.summary)??doc.body;
+    }});
+   }else await element.goTo(typeof target==='string'&&target||section);
    if(active){await queue.ready();clearTimeout(timeout);setReady(true);setStatus('');setError('');}
-  }).catch(error=>{clearTimeout(timeout);if(active)setError('原书排版无法载入：'+error.message+'。可切换到纯文字模式。');});
+  }).catch(error=>{
+   clearTimeout(timeout);
+   if(!active)return;
+   if(!localFile&&error instanceof RequestError&&
+      ([403,404,409].includes(error.status??0)||error.kind==='timeout'||error.kind==='network')&&
+      callbacks.current.onUnavailable(error.message))return;
+   setError('原书排版无法载入：'+String(error.message||'章节读取失败').replace(/[。；]+$/u,'')+'。可尝试切换到图文重排。');
+  });
   return()=>{active=false;download.abort();queue.dispose();navigation.current=null;clearTimeout(timeout);selectedCfis.current.clear();try{element?.close?.();}finally{element?.remove();view.current=null;}};
  },[versionId,localFile]);
  useEffect(()=>{
@@ -169,6 +206,7 @@ export default forwardRef<EpubHandle,Props>(function EpubPage({versionId,localFi
   renderer.toggleAttribute('allow-portrait-spread',columns===2);
   renderer.setAttribute('max-column-count',String(columns));
   renderer.setAttribute('margin',(prefs.margin||36)+'px');
+  for(const {doc} of renderer.getContents())attachDeviceFont(doc,font.current);
   renderer.setStyles?.(epubStyleSheets(prefs));
   // Set last so the synchronous resize observes the other layout choices.
   renderer.setAttribute('max-inline-size',(paperWidth===null?(columns===2?740:100000):paperWidth/columns)+'px');
@@ -182,5 +220,6 @@ export default forwardRef<EpubHandle,Props>(function EpubPage({versionId,localFi
   for(const key of next)if(!selectedCfis.current.has(key))void element.addAnnotation({value:key}).catch(()=>{});
   selectedCfis.current=next;
  },[notes,ready]);
- return <div className="epub-host" data-layout={layout} data-single-leaf={singleLeaf||undefined} data-spread={spread||undefined}><div className="epub-mount" ref={host}/>{status&&!error&&<p className="loading epub-status">{status}</p>}{error&&<p className="error epub-status">{error}</p>}</div>;
+ return <><div className="epub-host" data-layout={layout} data-single-leaf={singleLeaf||undefined} data-spread={spread||undefined}><div className="epub-mount" ref={host}/>{status&&!error&&<p className="loading epub-status">{status}</p>}{error&&<p className="error epub-status">{error}</p>}</div>
+  {image&&<EpubImagePreview src={image} close={()=>setImage('')}/>}</>;
 });

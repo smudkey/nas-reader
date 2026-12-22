@@ -15,7 +15,7 @@ export default function AccountSettings({logout}:{logout:()=>void}){
  useEffect(()=>{if(role==='admin')void refresh();},[role]);
  const open=(action:Edit['action'],name='')=>{setProblem('');setEdit({action,name});};
  const toggle=async(row:Reader)=>{
-  if(row.enabled&&!await askConfirm('停用「'+row.username+'」？该读者将退出 NAS 登录，个人阅读记录会保留。'))return;
+  if(row.enabled&&!await askConfirm('停用「'+row.username+'」？该读者将退出书库登录，个人阅读记录会保留。'))return;
   setBusy(true);
   try{await api('/accounts/'+encodeURIComponent(row.username),'PATCH',{enabled:!row.enabled});await refresh();}
   catch(e){setError((e as Error).message);}finally{setBusy(false);}

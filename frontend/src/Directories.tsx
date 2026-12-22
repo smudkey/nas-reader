@@ -3,6 +3,7 @@ import {Folder,FolderMinus,FolderSearch,CircleCheck,CircleAlert,Upload,Plus,Elli
 import {api,askConfirm,notify} from './api';
 import {Dialog} from './components';
 import './directories.css';
+import {desktop} from './desktop';
 import type {UploadTools} from './TaskPage';
 import type {ScanState} from './TaskCenter';
 
@@ -42,6 +43,18 @@ export default function Directories({onScan,roots,onRefresh,upload,scans,revisio
   .map(root=>({...root,id:null,name:folderName(root.display_path),recursive:true})):[];
  const rows=[...(dirs??[]),...candidates];
  const open=(path?:string)=>{setInitialPath(path);setAdding(true);};
+ useEffect(()=>{
+  if(!desktop||!upload.pickedFolder||!dirs)return;
+  open(upload.pickedFolder);upload.consumeFolder?.();
+ },[upload.pickedFolder,dirs]);
+ const add=async()=>{
+  if(!desktop)return open();
+  try{
+   const folder=await desktop.pickDirectory();
+   if(folder?.error)setError(folder.error);
+   if(folder?.path)open(folder.path);
+  }catch{setError('无法选择本机文件夹');}
+ };
  const request=useRef<AbortController|null>(null);
  const refresh=async()=>{
   request.current?.abort();
@@ -76,9 +89,9 @@ export default function Directories({onScan,roots,onRefresh,upload,scans,revisio
  };
  return <>
   <header className="catalog-title">
-   {standalone?<h1>书籍导入</h1>:<h2 id="settings-heading-catalog" tabIndex={-1}>目录与导入</h2>}
-   <div><button disabled={!!upload.uploading} onClick={upload.onUpload} aria-label="上传图书"><Upload size={16}/><span>上传<span className="wide-label">图书</span></span></button>
-   <button className="primary" onClick={()=>open()} disabled={!dirs||!!operation}><Plus size={17}/>添加目录</button></div>
+   {standalone?<h1>书籍导入</h1>:<h2 id="settings-heading-catalog" tabIndex={-1}>{desktop?'文件夹与任务':'目录与导入'}</h2>}
+   {desktop?<button className="primary" disabled={!dirs||!!operation} onClick={()=>void add()}><Plus size={17}/>添加文件夹</button>:<div><button disabled={!!upload.uploading} onClick={upload.onUpload} aria-label={desktop?"导入图书":"上传图书"}><Upload size={16}/><span>{desktop?"导入":"上传"}<span className="wide-label">图书</span></span></button>
+   <button className="primary" onClick={()=>void add()} disabled={!dirs||!!operation}><Plus size={17}/>添加目录</button></div>}
   </header>
   <section className="directory-settings catalog-card" aria-label="文档目录">
    <header className="catalog-head">
@@ -87,7 +100,7 @@ export default function Directories({onScan,roots,onRefresh,upload,scans,revisio
    </header>
   {error&&<div className="settings-error" role="alert">{error}<button className="settings-text-action" onClick={()=>void refresh()}>重新加载目录</button></div>}
   {!dirs&&!error&&<p className="settings-hint" role="status">正在获取目录…</p>}
-  {dirs&&roots&&!rows.length&&<p className="settings-hint">请在飞牛应用配置中填写文档根目录，并给 NAS 书库授予读取权限。</p>}
+  {dirs&&roots&&!rows.length&&<p className="settings-hint">{desktop?'点「添加文件夹」选择电脑中的图书文件夹。扫描只读取原书。':'请在飞牛应用配置中填写文档根目录，并给 NAS 书库授予读取权限。'}</p>}
   {!!rows.length&&<div className="catalog-dir labels" aria-hidden="true"><span>目录名称与路径</span><span>扫描范围</span><span>最近完成</span><span>操作</span></div>}
   {rows.map((d,index)=>{
    const running=d.id!==null&&(scans.find(s=>s.directory_id===d.id)??scans.find(s=>!s.directory_id));
@@ -144,7 +157,7 @@ function DirectoryPicker({initialPath,existing,onClose,onScan}:PickerProps){
  const path=listing?.display_path||listing?.path||'';
  const selected=listing?.path;
  const duplicate=existing.find(item=>item.path===selected&&!manual);
- const parentScope=existing.find(d=>d.recursive&&path.startsWith((d.display_path||d.path).replace(/\/$/,'')+'/'));
+ const parentScope=existing.find(d=>d.recursive&&within(path,d.display_path||d.path));
  const ready=!!selected&&!manual&&!loading&&!failed&&!busy;
  async function browse(target?:string){
   pending.current?.abort();
@@ -173,16 +186,27 @@ function DirectoryPicker({initialPath,existing,onClose,onScan}:PickerProps){
    await onScan(saved.id,!saved.existing);
   }catch(e){setError((e as Error).message);setBusy(false);}
  };
+ async function pickFolder(){
+  if(!desktop||busy)return;
+  setBusy(true);setError('');
+  try{
+   const folder=await desktop.pickDirectory();
+   if(folder?.error)setError(folder.error);
+   if(folder?.path){setManual(false);await browse(folder.path);}
+  }catch{setError('无法选择文件夹，请检查本机访问权限。');}
+  finally{setBusy(false);}
+ }
  return <Dialog title="添加文档目录" className="directory-picker" onClose={()=>{if(!busy)onClose();}}>
   <div className="dp-scroll">
    <div className="dp-tools">
+    {desktop&&<button type="button" className="primary" disabled={loading||busy} onClick={()=>void pickFolder()}><FolderSearch size={17}/>选择本机文件夹</button>}
     <button type="button" disabled={loading||busy||manual||!selected&&!failed} onClick={()=>void browse()}><Folder size={17}/>根目录</button>
     {selected&&!manual&&listing?.parent&&<button type="button" disabled={loading||busy} onClick={()=>void browse(listing.parent!)}><ArrowUp size={16}/>上一级</button>}
     <button type="button" disabled={busy||loading} onClick={editPath}>{manual?'返回浏览':'粘贴路径'}</button>
    </div>
    {manual?<form className="dp-manual" onSubmit={event=>{event.preventDefault();if(draft.trim()&&!loading)void browse(draft.trim());}}>
-    <label htmlFor="dp-input">NAS 目录路径</label>
-    <div><input autoFocus id="dp-input" disabled={loading} value={draft} onChange={e=>{setDraft(e.target.value);setError('');}} placeholder="/vol1/1000/图书" required/>
+    <label htmlFor="dp-input">{desktop?'本机目录路径':'NAS 目录路径'}</label>
+    <div><input autoFocus id="dp-input" disabled={loading} value={draft} onChange={e=>{setDraft(e.target.value);setError('');}} placeholder={desktop?'已选择文件夹的完整路径':'/vol1/1000/图书'} required/>
     <button type="submit" disabled={!draft.trim()||loading}>{loading?'定位中…':'定位目录'}</button></div>
     <small>粘贴已授权目录的完整路径，定位成功后再确认扫描范围。</small>
    </form>:<>
@@ -191,14 +215,14 @@ function DirectoryPicker({initialPath,existing,onClose,onScan}:PickerProps){
       <div className="dp-location" data-selected={!!selected&&!failed} aria-live="polite">
        <Folder size={21} aria-hidden="true"/>
        <div><small>{selected?(failed?'上次浏览的位置':'已选目录'):'浏览位置'}</small>
-       <strong className="directory-path">{path||'NAS 根目录'}</strong></div>
+       <strong className="directory-path">{path||(desktop?'已选择的本机目录':'NAS 根目录')}</strong></div>
       </div>
       <div className="dp-entries" ref={listRef}>
        {listing?.directories.map(d=><button type="button" className="folder-row" key={d.path} disabled={busy} onClick={()=>void browse(d.path)}>
         <Folder size={19} aria-hidden="true"/><span>{selected?d.name:d.display_path||d.name}</span>
         {existing.some(row=>row.path===d.path)&&<small>已添加</small>}<ChevronRight size={17} aria-hidden="true"/>
        </button>)}
-       {!failed&&listing?.directories.length===0&&<p>{selected?'没有可见的子目录，可直接扫描此目录。':'未找到可访问的根目录，请检查应用配置和读取授权。'}</p>}
+       {!failed&&listing?.directories.length===0&&<p>{selected?'没有可见的子目录，可直接扫描此目录。':desktop?'请选择本机文件夹，确认扫描范围后添加。':'未找到可访问的根目录，请检查应用配置和读取授权。'}</p>}
       </div>
      </>}
     </div>
@@ -211,7 +235,7 @@ function DirectoryPicker({initialPath,existing,onClose,onScan}:PickerProps){
    </>}
    {error&&<p role="alert" className="error">{error}</p>}
    <details className="dp-help"><summary>找不到需要的文件夹？</summary>
-    在飞牛应用配置中设置「文档根目录」，再到「授权目录」为 NAS 书库授予该目录及子目录的读取权限。</details>
+    {desktop?'通过「选择本机文件夹」授予访问权限。外接磁盘需先连接电脑。':'在飞牛应用配置中设置「文档根目录」，再到「授权目录」为 NAS 书库授予该目录及子目录的读取权限。'}</details>
   </div>
   <footer><button disabled={busy} onClick={onClose}>取消</button>
    <button className="primary" disabled={!ready} onClick={()=>void confirm()}>{busy?'正在提交…':duplicate?'重新扫描':'添加并扫描'}</button></footer>

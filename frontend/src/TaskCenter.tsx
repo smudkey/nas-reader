@@ -1,6 +1,8 @@
+import {desktop} from './desktop';
 import {useEffect,useState,useRef,type ReactNode} from 'react';
 import {Archive,CircleAlert,Wrench,FolderSearch,Image,ListChecks,RefreshCw,ScanText,Upload} from 'lucide-react';
 import {Dialog} from './components';
+import {BackgroundStatus,type Background} from './BackgroundPolicy';
 import MaintenanceTools from './MaintenanceTools';
 import type {UploadTools,UploadBatch} from './TaskPage';
 import {api,notify,run,type Job} from './api';
@@ -9,10 +11,10 @@ type Summary={total:number;queued:number;running:number;done:number;failed:numbe
 type ImportResult={discovered?:number;phase:'discovering'|'importing'|'covers'|'finished';added:number;unchanged:number;relinked:number;failed:number;skipped_directories:number;hashed?:number;quick_skips?:number;issues:{file:string;reason:string}[]};
 type Task=Job&{batch?:UploadBatch;created:string;updated:string;parent_id:string|null;book_title?:string;filename?:string;directory_name?:string;display_path?:string;summary?:Summary;result?:ImportResult;strategy?:'incremental'|'full'|null};
 type Page={items:Task[];total:number;page:number;pages:number;page_size:number;summary?:Summary};
-type Center={active:Page&{running:number;queued:number};archive:Page;scans:ScanState[];attention_count:number;latest_scan_id:string|null};
+type Center={background?:Background;active:Page&{running:number;queued:number};archive:Page;scans:ScanState[];attention_count:number;latest_scan_id:string|null};
 export type UploadState={uploading:string;batch?:UploadBatch;recentUploads:UploadBatch[]};
 const statuses:Record<string,string>={queued:'排队中',running:'运行中',done:'已完成',failed:'失败',cancelled:'已取消'};
-const taskName=(job:Task)=>job.type==='scan'?'NAS 目录扫描':job.type==='covers'?'补齐缺失封面':job.type==='ocr'?'PDF 文字识别':'原书结构整理';
+const taskName=(job:Task)=>job.type==='scan'?(desktop?'本机目录扫描':'NAS 目录扫描'):job.type==='covers'?'补齐缺失封面':job.type==='ocr'?'PDF 文字识别':'原书结构整理';
 const stamp=(value:string)=>{const date=new Date(value);return Number.isFinite(date.getTime())?date.toLocaleString('zh-CN',{hour12:false}):'时间未知';};
 
 // Poll serially, pause collapsed lists, and ignore responses from an older page.
@@ -26,15 +28,18 @@ function useTasks<T>(url:string,revision:string,enabled=true,locate=''){
   let target=locate;
   const load=async()=>{
    if(document.hidden)return;
+   let delay=4000;
    const request=new AbortController();
    controller=request;
    try{
     const path=target?url+'&locate='+encodeURIComponent(target):url;
     const result=await api<T>(path,'GET',undefined,request.signal);
     target='';
+    const center=result as Partial<Center>;
+    if(center.active&&(!center.active.total&&center.background?.index_percent==null||center.background?.paused))delay=30000;
     if(!request.signal.aborted){setUpdated(Date.now());setData(result);setLoadedUrl(url);setError('');}
    }catch(error){if(!request.signal.aborted)setError(error instanceof Error?error.message:'任务暂未载入');}
-   finally{if(!request.signal.aborted)timer=setTimeout(()=>void load(),4000);}
+   finally{if(!request.signal.aborted)timer=setTimeout(()=>void load(),delay);}
   };
   const stop=()=>{controller?.abort();clearTimeout(timer);};
   const visible=()=>{stop();if(!document.hidden)void load();};
@@ -145,11 +150,11 @@ function UploadRow({batch,uploading,retry,review}:{batch:UploadBatch;uploading?:
  return <article className="task-record" data-state={uploading?'running':batch.review?'failed':'done'}>
   <div className="task-line">
    <span className="task-symbol"><Upload size={18} aria-hidden="true"/></span>
-   <div className="task-label"><strong>上传图书 · {batch.total} 个文件</strong><span className="task-badge">{uploading?'上传中':batch.review?'需检查':'已完成'}</span></div>
+   <div className="task-label"><strong>{desktop?'导入图书':'上传图书'} · {batch.total} 个文件</strong><span className="task-badge">{uploading?(desktop?'导入中':'上传中'):batch.review?'需检查':'已完成'}</span></div>
    {uploading&&<progress value={batch.processed} max={batch.total} aria-label="批量上传进度"/>}
    <div className="task-caption">{uploading||<>新增 {batch.added} · 复用 {batch.reused}{batch.archives?' · 归档 '+batch.archives:''} · 需检查 {batch.review} · {stamp(batch.started)}</>}</div>
   </div>
-  {!!batch.review&&<details className="task-reason import-issues"><summary>查看上传问题</summary>
+  {!!batch.review&&<details className="task-reason import-issues"><summary>{desktop?'查看跳过的文件和导入问题':'查看上传问题'}</summary>
    <ul>{batch.issues.map((item,index)=><li key={index}><strong>{item.file}</strong><span>{item.reason}</span></li>)}</ul>
    {batch.review>batch.issues.length&&<p>仅列出前 {batch.issues.length} 项。</p>}
    <div className="task-buttons">{review}{retry&&<button onClick={retry}>重新选择文件</button>}</div>
@@ -218,7 +223,7 @@ export default function TaskCenter({target,upload,onScans,onRefresh,initialDirec
   }
  },[data,loading]);
  const actions={pending,onAction,revision};
- const count=(data?.active.total||0)+Number(!!uploading);
+ const count=(data?.active.total||0)+Number(!!uploading)+Number(data?.background?.index_percent!=null);
  const warnings=(data?.attention_count||0)+recentUploads.filter(item=>item.review>0).length;
  const local=recentUploads.filter(item=>attention?item.review>0:filter==='all'||filter==='done');
  const counts=[count,warnings];
@@ -237,6 +242,7 @@ export default function TaskCenter({target,upload,onScans,onRefresh,initialDirec
   {error&&<p role="alert" className="error">{error} <button onClick={refresh}>重新载入任务</button></p>}
   {loading&&!error&&tab!==3&&<p role="status" className="muted">正在载入任务…</p>}
   {tab===0&&<>
+   {data?.background&&<BackgroundStatus data={data.background}/>}
    {uploading&&batch&&<UploadRow uploading={uploading} batch={batch}/>}
    {data&&!loading&&<>
     {!count&&!error&&<p className="task-quiet">暂无运行或排队中的任务。</p>}
@@ -252,9 +258,9 @@ export default function TaskCenter({target,upload,onScans,onRefresh,initialDirec
     </select>
    </div>}
    {archivePage===1&&!!local.length&&<>
-    <h4>本次会话未写入 NAS 的上传记录</h4>
+    <h4>本次会话未写入书库的上传记录</h4>
     {local.map(item=><UploadRow batch={item} key={item.started} retry={upload.onUpload}/>)}
-    <h4>NAS 任务记录</h4>
+    <h4>{desktop?'本机':'NAS'} 任务记录</h4>
    </>}
    {!loading&&data&&<>
     {!data.archive.total&&!local.length&&<p className="task-quiet">{attention?'暂无待处理问题。':'暂无符合条件的归档记录。'}</p>}
@@ -264,6 +270,6 @@ export default function TaskCenter({target,upload,onScans,onRefresh,initialDirec
     <Pager page={data.archive.page} pages={data.archive.pages} label={attention?'待处理任务分页':'归档任务分页'} onPage={setArchivePage}/>
    </>}
   </div>}
-  {tab===3&&<MaintenanceTools directory={directory} onStart={queue}/>}
+  {tab===3&&<MaintenanceTools refresh={refresh} directory={directory} onStart={queue}/>}
  </section>;
 }
